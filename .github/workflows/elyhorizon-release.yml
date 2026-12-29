@@ -14,13 +14,6 @@ on:
         description: Publish to GitHub Releases (otherwise build an Actions artifact only)
         type: boolean
         default: true
-      platform:
-        description: Platforms to build for this release
-        type: choice
-        options:
-          - windows
-          - all
-        default: windows
 
 permissions:
   contents: read
@@ -196,7 +189,7 @@ jobs:
           retention-days: 14
 
   linux:
-    if: github.repository == 'kiadkiad676767-lgtm/Elyhorizon' && ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.platform == 'all'))
+    if: false
     name: Linux x86_64
     runs-on: ubuntu-22.04
     timeout-minutes: 90
@@ -357,7 +350,7 @@ jobs:
           retention-days: 14
 
   macos:
-    if: github.repository == 'kiadkiad676767-lgtm/Elyhorizon' && ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.platform == 'all'))
+    if: false
     name: macOS ${{ matrix.arch }}
     strategy:
       fail-fast: false
@@ -484,7 +477,6 @@ jobs:
       TAG: ${{ needs.build.outputs.tag }}
       VERSION: ${{ needs.build.outputs.version }}
       COMMIT: ${{ needs.build.outputs.commit }}
-      PLATFORM: ${{ inputs.platform || 'all' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -499,10 +491,7 @@ jobs:
         run: |
           shopt -s nullglob
           sed -i 's/\r$//' dist/SHA256SUMS
-          for sums in dist/SHA256SUMS-*; do
-            cat "$sums" >> dist/SHA256SUMS
-            rm "$sums"
-          done
+          for sums in dist/SHA256SUMS-*; do cat "$sums" >> dist/SHA256SUMS; rm "$sums"; done
       - name: Verify archive checksum
         working-directory: dist
         run: sha256sum --check SHA256SUMS
@@ -529,21 +518,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          if [[ "$PLATFORM" == windows ]]; then
-            printf 'Windows x64 only: download the KNG-Client-%s-windows-x64-setup.exe installer and run it.\nThe installer includes the launcher and matching Horizon client; administrator access is not required.\nA portable ZIP is also available. Keep both executables together.\n\nBrowser sign-in uses public Desktop OAuth with S256 PKCE; no client secret is included or required.\nSHA256SUMS contains the package checksums. Minecraft game files are downloaded or prepared at runtime.\n' "$VERSION" > notes.md
-          else
-            cat > notes.md <<'NOTES'
-          Windows x64: use the setup EXE installer. The installer installs KNG Client for your Windows account, adds a Start menu shortcut, and includes both the launcher and matching Horizon client.
-          A portable ZIP is also available; extract it and keep both executables together.
-          Linux x86_64: use the AppImage, install the Flatpak bundle, or extract the tar.gz.
-          macOS: choose arm64 for Apple Silicon or x64 for Intel; open the DMG and drag Elyhorizon into Applications.
-          Mac apps are ad hoc signed, not Apple-notarized; macOS may require explicit approval to open them.
-
-          Includes the matching Horizon client with Ely.by account and skin support.
-          Browser sign-in uses public Desktop OAuth with S256 PKCE; no client secret is included or required.
-          SHA256SUMS contains the package checksums. Minecraft game files are downloaded or prepared at runtime.
-          NOTES
-          fi
+          printf 'Windows x64 only: download the KNG-Client-%s-windows-x64-setup.exe installer and run it.\nThe installer includes the launcher and matching Horizon client; administrator access is not required.\nA portable ZIP is also available. Keep both executables together.\n\nBrowser sign-in uses public Desktop OAuth with S256 PKCE; no client secret is included or required.\nSHA256SUMS contains the package checksums. Minecraft game files are downloaded or prepared at runtime.\n' "$VERSION" > notes.md
           if [[ -f "docs/releases/elyhorizon-$VERSION.md" ]]; then
             cp "docs/releases/elyhorizon-$VERSION.md" notes.md
           fi
