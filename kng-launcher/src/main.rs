@@ -7,9 +7,20 @@ use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::{self, Command},
 };
+
+const MAX_EXTRAS_FILE_BYTES: u64 = 1024 * 1024;
+const LAUNCHER_PVP_KEYS: [&str; 6] = [
+    "hudKeys",
+    "hudCps",
+    "hudArmour",
+    "hudEffects",
+    "hudFps",
+    "crosshair",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -131,6 +142,89 @@ fn validate_offline_player_name(player_name: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn merge_launcher_pvp_settings(existing: &str, config: &LauncherConfig) -> String {
+    let values = [
+        ("hudKeys", config.mod_keystrokes),
+        ("hudCps", config.mod_cps),
+        ("hudArmour", config.mod_armor),
+        ("hudEffects", config.mod_potions),
+        ("hudFps", config.mod_fps),
+        ("crosshair", config.mod_crosshair),
+    ];
+    let mut merged = String::with_capacity(existing.len() + values.len() * 16);
+    for line in existing.lines() {
+        let is_launcher_key = line
+            .split_once(':')
+            .is_some_and(|(key, _)| LAUNCHER_PVP_KEYS.contains(&key.trim()));
+        if !is_launcher_key {
+            merged.push_str(line);
+            merged.push('\n');
+        }
+    }
+    for (key, enabled) in values {
+        merged.push_str(key);
+        merged.push(':');
+        merged.push_str(if enabled { "true\n" } else { "false\n" });
+    }
+    merged
+}
+
+fn sync_launcher_pvp_settings(
+    game_directory: &Path,
+    config: &LauncherConfig,
+) -> Result<(), String> {
+    let path = game_directory.join("horizon-extras.txt");
+    let existing = match fs::File::open(&path) {
+        Ok(file) => {
+            let size = file
+                .metadata()
+                .map_err(|error| format!("Could not inspect {}: {error}", path.display()))?
+                .len();
+            if size > MAX_EXTRAS_FILE_BYTES {
+                return Err(format!(
+                    "{} exceeds the {} byte limit.",
+                    path.display(),
+                    MAX_EXTRAS_FILE_BYTES
+                ));
+            }
+            let mut bytes = Vec::with_capacity(size as usize);
+            file.take(MAX_EXTRAS_FILE_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+            if bytes.len() as u64 > MAX_EXTRAS_FILE_BYTES {
+                return Err(format!(
+                    "{} exceeds the {} byte limit.",
+                    path.display(),
+                    MAX_EXTRAS_FILE_BYTES
+                ));
+            }
+            String::from_utf8(bytes)
+                .map_err(|error| format!("{} is not valid UTF-8: {error}", path.display()))?
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("Could not read {}: {error}", path.display())),
+    };
+    let merged = merge_launcher_pvp_settings(&existing, config);
+    if merged == existing {
+        return Ok(());
+    }
+    let mut temporary = tempfile::Builder::new()
+        .prefix("king-client-settings-")
+        .tempfile_in(game_directory)
+        .map_err(|error| format!("Could not stage {}: {error}", path.display()))?;
+    temporary
+        .write_all(merged.as_bytes())
+        .map_err(|error| format!("Could not write {}: {error}", path.display()))?;
+    temporary
+        .as_file()
+        .sync_all()
+        .map_err(|error| format!("Could not sync {}: {error}", path.display()))?;
+    temporary
+        .persist(&path)
+        .map_err(|error| format!("Could not update {}: {}", path.display(), error.error))?;
+    Ok(())
+}
+
 impl LaunchBackend for NativeClientBackend {
     fn launch(&self, config: &LauncherConfig) -> Result<(), String> {
         if config.selected_edition != "Native Client" {
@@ -164,6 +258,7 @@ impl LaunchBackend for NativeClientBackend {
         }
         let player_name = config.player_name.trim();
         validate_offline_player_name(player_name)?;
+        sync_launcher_pvp_settings(&game_directory, config)?;
         let mut command = Command::new(executable);
         command
             .arg("--game-dir")
@@ -636,5 +731,42 @@ mod tests {
         let restored: LauncherConfig = serde_json::from_str(&json).unwrap();
 
         assert!(!restored.check_updates_on_start);
+    }
+
+    #[test]
+    fn launcher_hud_settings_replace_only_their_existing_keys() {
+        let config = LauncherConfig {
+            mod_keystrokes: false,
+            mod_cps: true,
+            mod_armor: true,
+            mod_potions: false,
+            mod_crosshair: true,
+            mod_fps: false,
+            ..Default::default()
+        };
+        let existing =
+            "# keep comment\nhudKeys:true\nhudBackground:false\nhudKeys:true\ncustomOption:keep\n";
+
+        assert_eq!(
+            merge_launcher_pvp_settings(existing, &config),
+            "# keep comment\nhudBackground:false\ncustomOption:keep\nhudKeys:false\nhudCps:true\nhudArmour:true\nhudEffects:false\nhudFps:false\ncrosshair:true\n"
+        );
+    }
+
+    #[test]
+    fn game_extras_file_is_updated_atomically_without_losing_other_options() {
+        let directory = tempfile::tempdir().unwrap();
+        let extras = directory.path().join("horizon-extras.txt");
+        fs::write(&extras, "hudBackground:false\nclearWater:true\n").unwrap();
+        let config = LauncherConfig {
+            mod_keystrokes: false,
+            ..Default::default()
+        };
+
+        sync_launcher_pvp_settings(directory.path(), &config).unwrap();
+        let contents = fs::read_to_string(extras).unwrap();
+        assert!(contents.lines().any(|line| line == "hudBackground:false"));
+        assert!(contents.lines().any(|line| line == "clearWater:true"));
+        assert!(contents.lines().any(|line| line == "hudKeys:false"));
     }
 }

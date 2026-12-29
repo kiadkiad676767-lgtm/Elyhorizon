@@ -1062,6 +1062,20 @@ mod tests {
     }
 
     #[test]
+    fn king_launcher_hud_switches_are_read_as_pvp_settings() {
+        let extras = Extras::parse(
+            "hudKeys:true\nhudCps:false\nhudArmour:true\nhudEffects:false\nhudFps:true\ncrosshair:false\n",
+        );
+
+        assert!(extras.pvp.hud.keys);
+        assert!(!extras.pvp.hud.cps);
+        assert!(extras.pvp.hud.armour);
+        assert!(!extras.pvp.hud.effects);
+        assert!(extras.pvp.hud.fps);
+        assert!(!extras.pvp.crosshair.custom);
+    }
+
+    #[test]
     fn bad_lines_keep_defaults() {
         let e = Extras::parse("zoom:maybe\nzoomLevel:99\nfpsCorner:middle\nzoomKey:z\nnoise");
         assert!(!e.zoom);

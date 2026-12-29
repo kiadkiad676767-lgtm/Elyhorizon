@@ -54,6 +54,8 @@ Each feature is built from what it visibly does, never from another client's or 
 Boxes in the screen corners, placed like the minimap and mods' boxes (`extras_hud::Corners`), each in a corner of
 its own, with an optional dark background (on by default). F3's debug screen takes the top corners as it does from
 mods' boxes. Code: `crates/horizon-client-render/src/pvp_hud.rs` (lines, cache, layout) and `game/extras/pvp.rs`.
+The King Client launcher applies its Keystrokes, CPS, Armour, Effects, FPS and Crosshair switches to these existing
+settings before launch, preserving other `horizon-extras.txt` entries.
 
 - **Armour** (bottom right): each piece worn, head first, with the uses left as a number or a percent, coloured
   like the item's durability bar (green to red). Only what the inventory already shows.
