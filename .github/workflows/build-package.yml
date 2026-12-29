@@ -1,0 +1,103 @@
+name: Build package
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version, for example 0.2.1'
+        required: true
+        type: string
+      publish:
+        description: Publish to GitHub Releases (otherwise upload an artifact only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+      HORIZON_ELY_CLIENT_ID: ${{ vars.HORIZON_ELY_CLIENT_ID }}
+      HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
+      HORIZON_TELEMETRY_URL: 'off'
+      HORIZON_LAUNCHER_NO_SELF_UPDATE: '1'
+      HORIZON_NO_AUDIO: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          $version = $env:INPUT_VERSION
+          if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$') {
+            throw 'Expected a version such as 0.2.1'
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=king-client-v$version" >> $env:GITHUB_OUTPUT
+          "HORIZON_LAUNCHER_VERSION=$version" >> $env:GITHUB_ENV
+          "HORIZON_LAUNCHER_TAG=king-client-v$version" >> $env:GITHUB_ENV
+          "HORIZON_VERSION=$version" >> $env:GITHUB_ENV
+          $scratch = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
+          foreach ($key in @('HORIZON_HOME', 'HORIZON_LAUNCHER_HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'HORIZON_LAUNCHER_TRASH', 'HORIZON_LAUNCHER_CLIPBOARD', 'HORIZON_LAUNCHER_DESKTOP')) {
+            $dir = Join-Path $scratch $key
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            "$key=$dir" >> $env:GITHUB_ENV
+          }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: |
+            . -> target
+            launcher -> target
+          shared-key: kng-client-windows-release
+          cache-bin: true
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Build launcher
+        run: cargo build --manifest-path launcher/Cargo.toml --release --locked --bin horizon-launcher
+      - name: Build client
+        run: cargo build --profile release --locked -p horizon-game --bin horizon-client
+      - name: Package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $folder = 'dist/King-Client'
+          New-Item -ItemType Directory -Path $folder -Force | Out-Null
+          Copy-Item launcher/target/release/horizon-launcher.exe $folder
+          Copy-Item launcher/target/release/horizon-launcher.exe "$folder/King-Client-setup.exe"
+          Copy-Item "target/release/horizon-client.exe" $folder
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, docs/elyby-account.md $folder
+          Copy-Item packaging/windows/elyhorizon-readme.txt "$folder/README.txt"
+          $archive = "King-Client-$env:VERSION-windows-x64.zip"
+          Compress-Archive -Path $folder -DestinationPath "dist/$archive"
+      - name: Build installer
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          if (!(Test-Path $compiler)) { throw 'Inno Setup 6 compiler is missing on this runner' }
+          $payload = (Resolve-Path dist/King-Client).Path
+          $output = (Resolve-Path dist).Path
+          $numeric = ($env:VERSION -split '-')[0] + '.0'
+          & $compiler "/DAppVersion=$env:VERSION" "/DNumericVersion=$numeric" "/DPayloadDir=$payload" "/DBuildOutputDir=$output" packaging/windows/elyhorizon.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: King-Client-installer
+          path: dist/*-setup.exe
+      - name: Publish release
+        if: ${{ inputs.publish }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh release create "$env:TAG" dist/*-setup.exe dist/*.zip --title "King Client $env:VERSION" --notes "King Client $env:VERSION"
