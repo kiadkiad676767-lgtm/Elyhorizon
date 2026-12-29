@@ -266,7 +266,7 @@ impl Launcher {
         self.instances.dialog.as_ref()?.java.minecraft(versions)
     }
 
-    /// The Horizon version an instance plays: the one it keeps, else the one it follows.
+    /// The King Client version an instance plays: the one it keeps, else the one it follows.
     pub(super) fn draft_horizon(&self) -> Option<String> {
         let d = self.instances.dialog.as_ref()?;
         d.pin.clone().or_else(|| self.followed_version(d.channel))
@@ -333,7 +333,7 @@ impl Launcher {
         }
     }
 
-    /// The Horizon versions the dialog offers (the mockup's `data.nightlies`): see
+    /// The King Client versions the dialog offers (the mockup's `data.nightlies`): see
     /// [`horizon_choices`].
     pub(super) fn horizon_choices(&self) -> Vec<String> {
         let releases = match &self.releases {
@@ -343,7 +343,7 @@ impl Launcher {
         horizon_choices(releases, &self.installed)
     }
 
-    /// The release to download for the Horizon version `tag`, when it isn't installed.
+    /// The release to download for the King Client version `tag`, when it isn't installed.
     pub(super) fn release_to_install(&self, tag: &str) -> Option<Release> {
         let Load::Ready(releases) = &self.releases else {
             return None;
@@ -354,7 +354,7 @@ impl Launcher {
             .cloned()
     }
 
-    /// The mark an instance shows when nothing is chosen: Horizon's, the grass block, its
+    /// The mark an instance shows when nothing is chosen: King Client's, the grass block, its
     /// loader's logo.
     fn auto_mark(&mut self, kind: NewKind, loader: Loader, size: f32) -> AnyElement {
         let mark = match kind {
@@ -454,8 +454,8 @@ impl Launcher {
         );
         let mut summary = match kind {
             NewKind::Horizon => match self.draft_horizon() {
-                Some(tag) => format!("Horizon · {}", self.version_label(&tag)),
-                None => "Horizon".into(),
+                Some(tag) => format!("King Client · {}", self.version_label(&tag)),
+                None => "King Client".into(),
             },
             NewKind::Vanilla => format!("{} · {minecraft}", tr("Vanilla")),
             NewKind::Modded => format!("{} · {minecraft}", loader.name()),
@@ -489,8 +489,8 @@ impl Launcher {
             let (id, title, note) = match k {
                 NewKind::Horizon => (
                     "horizon",
-                    tr("Horizon"),
-                    tr("Minecraft rebuilt in Rust, with Horizon mods").to_string(),
+                    tr("King Client"),
+                    tr("Minecraft rebuilt in Rust, with King Client mods").to_string(),
                 ),
                 NewKind::Vanilla => (
                     "vanilla",
@@ -726,7 +726,7 @@ impl Launcher {
                     "entry-pack",
                     "package-01",
                     "Install a modpack",
-                    "Browse Modrinth and Horizon packs",
+                    "Browse Modrinth and King Client packs",
                     false,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -810,7 +810,7 @@ impl Launcher {
         let (busy, copy, error) = (d.busy, d.copy, d.error.clone());
         let title = match (editing, kind) {
             (Some(i), _) => trf("Edit {name}", &[("name", &i.name)]),
-            (None, NewKind::Horizon) => tr("A new Horizon instance").into(),
+            (None, NewKind::Horizon) => tr("A new King Client instance").into(),
             (None, NewKind::Vanilla) => tr("A new vanilla instance").into(),
             (None, NewKind::Modded) => tr("A new modded instance").into(),
         };
@@ -1031,7 +1031,7 @@ impl Launcher {
             .child(buttons.flex_none())
     }
 
-    /// Horizon's version: the channel (Stable or Nightly), then a dropdown of its builds, newest
+    /// King Client's version: the channel (Stable or Nightly), then a dropdown of its builds, newest
     /// first, under "Latest" (which follows each new one). Any other pick is kept, and installed
     /// on Create when it isn't yet.
     pub(super) fn horizon_versions(&mut self, cx: &mut Context<Self>) -> Div {
@@ -1215,7 +1215,7 @@ impl Launcher {
         let selected = self.selected_instance().cloned();
         let from = selected
             .as_ref()
-            .map_or_else(|| "Horizon".into(), |i| i.name.clone());
+            .map_or_else(|| "King Client".into(), |i| i.name.clone());
         let icon = match &selected {
             Some(i) => self.glass_instance_icon(i, 36.),
             None => self.horizon_mark(36.),

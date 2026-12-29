@@ -11,7 +11,7 @@
 //! Minecraft: Java Edition, as other launchers do, and the game plays as the selected account.
 //! The game binary itself, its harnesses and the servers don't go through the launcher's gate.
 //!
-//! The Azure app (client ID) is Horizon's own and is configuration: `HORIZON_MSA_CLIENT_ID` at
+//! The Azure app (client ID) is King Client's own and is configuration: `HORIZON_MSA_CLIENT_ID` at
 //! build time, or at run time to override it. Without one, sign-in says it is not configured.
 pub mod ely;
 pub mod session;
@@ -1436,7 +1436,7 @@ impl FileStore {
             let Some(secret) = self.install_secret(false)? else {
                 return Ok(None);
             };
-            // Earlier Elyhorizon releases used the installation secret directly.
+            // Earlier King Client releases used the installation secret directly.
             (file_key(&secret), Some(secret.into()), false, rest)
         } else if let Some(rest) = bytes.strip_prefix(SEALED_V1) {
             (file_key_v1(), None, true, rest)
@@ -1585,7 +1585,7 @@ impl SecretStore for SystemStore {
             let attributes = vec![("service", SERVICE), ("account", key)];
             keyring
                 .create_item(
-                    "Horizon launcher: Minecraft account",
+                    "King Client launcher: Minecraft account",
                     &attributes,
                     secret.as_bytes(),
                     true,
@@ -1785,7 +1785,7 @@ fn set_item(items: &dyn Items, key: &str, secret: &str) -> Result<(), String> {
 /// the player's credential store is full (an undocumented limit of its total size). The Xbox app
 /// and the Minecraft Launcher are known to leave hundreds of items there (#4313, #4366).
 #[cfg(any(target_os = "windows", test))]
-pub const CREDENTIAL_MANAGER_FULL: &str = "Windows Credential Manager is full, so Horizon can't \
+pub const CREDENTIAL_MANAGER_FULL: &str = "Windows Credential Manager is full, so King Client can't \
      keep your sign-in (Windows error 8; it isn't your computer's memory). Open Credential Manager \
      from the Start menu, go to Windows Credentials and remove entries you no longer use, then sign \
      in again. The Xbox app and the Minecraft Launcher often leave many XblGrts and Xbl| entries \
@@ -2302,7 +2302,7 @@ impl Accounts {
             .any(|a| !a.is_ely() && secrets_in(store, &a.uuid).is_some_and(|s| s.owns))
     }
 
-    /// Ely authentication permits playing prepared Horizon resources, never Mojang downloads.
+    /// Ely authentication permits playing prepared King Client resources, never Mojang downloads.
     pub fn can_play(&self, store: &dyn SecretStore) -> bool {
         self.selected().is_some_and(|a| {
             a.is_ely() && secrets_in(store, &a.uuid).is_some_and(|s| s.ely && !s.sign_in_required)

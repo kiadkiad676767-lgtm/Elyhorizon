@@ -3,7 +3,7 @@
 //! `start`, `stop`, `config set`, `backup`, `restore`, `update`, `service`, and the control API the running
 //! supervisor serves on 127.0.0.1 for the live status, the log and console commands.
 //!
-//! The programs come from an installed Horizon version, laid out as `install.sh` lays them out
+//! The programs come from an installed King Client version, laid out as `install.sh` lays them out
 //! (`server-runtime/releases/<tag>`, `current`, `game-files/`), so `horizon-server update` and its
 //! rollback work on them unchanged. The game files are the player's own, copied from the version the
 //! launcher prepared: nothing of Mojang's is downloaded or shipped.
@@ -196,7 +196,7 @@ pub fn new_folder(name: &str) -> PathBuf {
     dir
 }
 
-// ----- The programs: an installed Horizon version, laid out as install.sh does ---------------------
+// ----- The programs: an installed King Client version, laid out as install.sh does ---------------------
 
 pub fn runtime_root() -> PathBuf {
     backend::data_dir().join(RUNTIME)
@@ -212,7 +212,7 @@ const SERVICE_PREFIX: &str = "horizon-server-";
 #[cfg(target_os = "macos")]
 const LAUNCHD_PREFIX: &str = "dev.horizon.server.";
 
-/// Horizon server services registered on this computer, for any server and in any scope, read
+/// King Client server services registered on this computer, for any server and in any scope, read
 /// from the system's own registrations (no server program is run). An unreadable one is an error.
 pub(crate) fn registered_services() -> Result<Vec<String>, String> {
     #[cfg(windows)]
@@ -350,7 +350,7 @@ impl RuntimeLinks {
         let mut links = Self::default();
         let refused = |link: &Path| {
             format!(
-                "{} is a link Horizon did not make; remove it, or set the servers up again, before moving data",
+                "{} is a link King Client did not make; remove it, or set the servers up again, before moving data",
                 link.display()
             )
         };
@@ -532,12 +532,12 @@ pub fn game_files_ready() -> bool {
 pub fn can_host(tag: &str) -> Result<(), String> {
     if !backend::version_dir(tag).join(PROGRAM).is_file() {
         return Err(format!(
-            "Horizon {tag} has no server program. Install a newer version on the Versions page."
+            "King Client {tag} has no server program. Install a newer version on the Versions page."
         ));
     }
     if !backend::check_prepared(tag) {
         return Err(format!(
-            "Horizon {tag} isn't prepared yet: press Prepare on the Play page (it uses your own Minecraft {})",
+            "King Client {tag} isn't prepared yet: press Prepare on the Play page (it uses your own Minecraft {})",
             backend::game_version(tag)
         ));
     }
@@ -1111,9 +1111,9 @@ pub fn create(spec: &NewServer, tag: Option<&str>, log: &dyn Fn(String)) -> Resu
     }
     if program().is_none() || !game_files_ready() {
         let tag = tag.ok_or_else(|| {
-            Problem::plain("Install a Horizon version first (Versions page), then prepare it.")
+            Problem::plain("Install a King Client version first (Versions page), then prepare it.")
         })?;
-        log(format!("Setting up the server programs from Horizon {tag}"));
+        log(format!("Setting up the server programs from King Client {tag}"));
         set_up(tag).map_err(|e| {
             if e.contains("prepared") {
                 Problem {

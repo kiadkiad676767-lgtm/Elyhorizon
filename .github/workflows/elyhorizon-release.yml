@@ -1,9 +1,9 @@
-name: KNG Client release
+name: King Client release
 
 on:
   push:
     branches: [main]
-    tags: ['kng-client-v*']
+    tags: ['king-client-v*']
   workflow_dispatch:
     inputs:
       version:
@@ -59,7 +59,7 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           $version = if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_EVENT_NAME -eq 'push') {
-            $env:GITHUB_REF_NAME -replace '^kng-client-v', ''
+            $env:GITHUB_REF_NAME -replace '^king-client-v', ''
           } elseif ($env:GITHUB_EVENT_NAME -eq 'push') {
             "0.0.0-ci.$env:GITHUB_RUN_NUMBER"
           } else { $env:INPUT_VERSION }
@@ -67,10 +67,10 @@ jobs:
             throw 'Expected a version such as 0.2.1 or 0.2.1-beta.1'
           }
           "version=$version" >> $env:GITHUB_OUTPUT
-          "tag=kng-client-v$version" >> $env:GITHUB_OUTPUT
+          "tag=king-client-v$version" >> $env:GITHUB_OUTPUT
           "commit=$(git rev-parse HEAD)" >> $env:GITHUB_OUTPUT
           "HORIZON_LAUNCHER_VERSION=$version" >> $env:GITHUB_ENV
-          "HORIZON_LAUNCHER_TAG=kng-client-v$version" >> $env:GITHUB_ENV
+          "HORIZON_LAUNCHER_TAG=king-client-v$version" >> $env:GITHUB_ENV
           "HORIZON_VERSION=$version" >> $env:GITHUB_ENV
           $scratch = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
           foreach ($key in @('HORIZON_HOME', 'HORIZON_LAUNCHER_HOME', 'XDG_DATA_HOME',
@@ -119,24 +119,24 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          $folder = 'dist/KNG-Client'
+          $folder = 'dist/King-Client'
           New-Item -ItemType Directory -Path $folder -Force | Out-Null
           Copy-Item launcher/target/release/horizon-launcher.exe $folder
           # The native setup wizard is selected by the executable's setup name.
-          Copy-Item launcher/target/release/horizon-launcher.exe "$folder/KNG-Client-setup.exe"
+          Copy-Item launcher/target/release/horizon-launcher.exe "$folder/King-Client-setup.exe"
           Copy-Item "target/$env:GAME_PROFILE/horizon-client.exe" $folder
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, docs/elyby-account.md $folder
           Copy-Item packaging/windows/elyhorizon-readme.txt "$folder/README.txt"
-          $archive = "KNG-Client-$env:VERSION-windows-x64.zip"
+          $archive = "King-Client-$env:VERSION-windows-x64.zip"
           Compress-Archive -Path $folder -DestinationPath "dist/$archive"
           "### Windows x64 bundle: $archive" >> $env:GITHUB_STEP_SUMMARY
-      - name: Build KNG Client installer
+      - name: Build King Client installer
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
           if (!(Test-Path $compiler)) { throw 'Inno Setup 6 compiler is missing on this runner' }
-          $payload = (Resolve-Path dist/KNG-Client).Path
+          $payload = (Resolve-Path dist/King-Client).Path
           $output = (Resolve-Path dist).Path
           $numeric = ($env:VERSION -split '-')[0] + '.0'
           & $compiler "/DAppVersion=$env:VERSION" "/DNumericVersion=$numeric" "/DPayloadDir=$payload" "/DBuildOutputDir=$output" packaging/windows/elyhorizon.iss
@@ -146,11 +146,11 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           $installed = Join-Path $env:RUNNER_TEMP ('kng-client-install-' + [guid]::NewGuid().ToString('N'))
-          $setup = (Resolve-Path "dist/KNG-Client-$env:VERSION-windows-x64-setup.exe").Path
+          $setup = (Resolve-Path "dist/King-Client-$env:VERSION-windows-x64-setup.exe").Path
           $process = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', '/TASKS=', "/DIR=`"$installed`"") -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Installer failed: $($process.ExitCode)" }
           foreach ($name in @('horizon-launcher.exe', 'horizon-client.exe')) {
-            $expected = (Get-FileHash "dist/KNG-Client/$name" -Algorithm SHA256).Hash
+            $expected = (Get-FileHash "dist/King-Client/$name" -Algorithm SHA256).Hash
             if ((Get-FileHash (Join-Path $installed $name) -Algorithm SHA256).Hash -ne $expected) {
               throw "Installer did not install the matching $name"
             }
@@ -214,13 +214,13 @@ jobs:
           version=$INPUT_VERSION
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-              version=${GITHUB_REF_NAME#kng-client-v}
+              version=${GITHUB_REF_NAME#king-client-v}
             else version="0.0.0-ci.$GITHUB_RUN_NUMBER"; fi
           fi
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || { echo '::error::Invalid release version'; exit 1; }
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "HORIZON_LAUNCHER_VERSION=$version" >> "$GITHUB_ENV"
-          echo "HORIZON_LAUNCHER_TAG=kng-client-v$version" >> "$GITHUB_ENV"
+          echo "HORIZON_LAUNCHER_TAG=king-client-v$version" >> "$GITHUB_ENV"
           echo "HORIZON_VERSION=$version" >> "$GITHUB_ENV"
           scratch=$(mktemp -d)
           for key in HORIZON_HOME HORIZON_LAUNCHER_HOME XDG_DATA_HOME XDG_CONFIG_HOME HORIZON_LAUNCHER_TRASH HORIZON_LAUNCHER_CLIPBOARD HORIZON_LAUNCHER_DESKTOP; do
@@ -385,13 +385,13 @@ jobs:
           version=$INPUT_VERSION
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-              version=${GITHUB_REF_NAME#kng-client-v}
+              version=${GITHUB_REF_NAME#king-client-v}
             else version="0.0.0-ci.$GITHUB_RUN_NUMBER"; fi
           fi
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || { echo '::error::Invalid release version'; exit 1; }
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "HORIZON_LAUNCHER_VERSION=$version" >> "$GITHUB_ENV"
-          echo "HORIZON_LAUNCHER_TAG=kng-client-v$version" >> "$GITHUB_ENV"
+          echo "HORIZON_LAUNCHER_TAG=king-client-v$version" >> "$GITHUB_ENV"
           echo "HORIZON_VERSION=$version" >> "$GITHUB_ENV"
           scratch=$(mktemp -d)
           for key in HORIZON_HOME HORIZON_LAUNCHER_HOME XDG_DATA_HOME XDG_CONFIG_HOME HORIZON_LAUNCHER_TRASH HORIZON_LAUNCHER_CLIPBOARD HORIZON_LAUNCHER_DESKTOP; do
@@ -521,8 +521,8 @@ jobs:
         run: |
           set -euo pipefail
           cat > notes.md <<'NOTES'
-          Windows x64: download the KNG-Client-$VERSION-windows-x64-setup.exe installer and run it.
-          The installer installs KNG Client for your Windows account, adds a Start menu shortcut,
+          Windows x64: download the King-Client-$VERSION-windows-x64-setup.exe installer and run it.
+          The installer installs King Client for your Windows account, adds a Start menu shortcut,
           and includes both the launcher and matching Horizon client. Administrator access is not required.
           A portable ZIP is also available; extract it and keep both executables together.
           Linux x86_64: use the AppImage, install the Flatpak bundle with `flatpak install --user ./Elyhorizon-*-linux-x86_64.flatpak`, or extract the tar.gz.
@@ -539,5 +539,5 @@ jobs:
           options=(--latest)
           if [[ "$VERSION" == *-* ]]; then options=(--latest=false --prerelease); fi
           gh release create "$TAG" dist/*.zip dist/*-setup.exe dist/*.tar.gz dist/*.AppImage dist/*.flatpak dist/*.dmg dist/SHA256SUMS --verify-tag \
-            --title "KNG Client $VERSION" --notes-file notes.md --draft "${options[@]}"
+            --title "King Client $VERSION" --notes-file notes.md --draft "${options[@]}"
           gh release edit "$TAG" --draft=false "${options[@]}"

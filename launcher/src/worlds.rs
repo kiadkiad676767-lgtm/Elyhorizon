@@ -51,7 +51,7 @@ pub struct World {
     /// `icon.png`, the picture the game took of it: drawn only through [`icon_picture`].
     pub icon: Option<PathBuf>,
     /// The ids of the mods it was last saved with: the code mods of `fml.LoadingModList`, then the
-    /// content mods of Horizon's `horizon.ContentModList`, as the game writes them, plus any
+    /// content mods of King Client's `horizon.ContentModList`, as the game writes them, plus any
     /// recorded only in the backup `level.dat_old`, deduplicated in first-seen order.
     pub mods: Vec<String>,
 }

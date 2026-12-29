@@ -23,7 +23,7 @@ impl Launcher {
         )
     }
 
-    /// The version Play starts. A Horizon instance with a missing pin has no playable build.
+    /// The version Play starts. A King Client instance with a missing pin has no playable build.
     pub(crate) fn selected(&self) -> Option<&String> {
         match self.selected_instance().filter(|i| i.java.is_none()) {
             Some(instance) => self.version_of(instance),
@@ -31,7 +31,7 @@ impl Launcher {
         }
     }
 
-    /// The launcher's default resolution for screens that need a Horizon build without an instance.
+    /// The launcher's default resolution for screens that need a King Client build without an instance.
     pub(crate) fn launcher_version(&self) -> Option<&String> {
         let version = horizon_launcher::nightly::latest_for(
             instances::Channel::Nightly,
@@ -358,7 +358,7 @@ impl Launcher {
                                 .child(tr("Import an unsigned build?")),
                         )
                         .child(div().font_weight(FontWeight::BOLD).child(file))
-                        .child(tr("Nothing signed this program: Horizon can't check where it came from. It runs with your rights, so it can read and change your files. Import it only if you trust who built it."))
+                        .child(tr("Nothing signed this program: King Client can't check where it came from. It runs with your rights, so it can read and change your files. Import it only if you trust who built it."))
                         .child(
                             div()
                                 .flex()
@@ -538,8 +538,8 @@ impl Launcher {
             }
         };
         if instance.java.is_some() {
-            // Mojang's game: no Horizon version or preparation, only no game already running.
-            // It joins a server; a friend's code and opening a world are Horizon's.
+            // Mojang's game: no King Client version or preparation, only no game already running.
+            // It joins a server; a friend's code and opening a world are King Client's.
             self.joining = None;
             let server = self
                 .quick_play
@@ -658,7 +658,7 @@ impl Launcher {
     }
 
     /// Whether the selected instance's version can start now, from a shortcut (a server's Join,
-    /// a world's Play, a friend's code): Horizon's only, never a Java instance.
+    /// a world's Play, a friend's code): King Client's only, never a Java instance.
     pub(crate) fn can_start_selected(&self) -> bool {
         self.selected_instance().is_none_or(|i| i.java.is_none())
             && self.selected().is_some_and(|tag| self.can_start(tag))
