@@ -64,7 +64,7 @@ On Windows, the executable will be at `target\release\king-client-launcher.exe`.
 - In-game mod implementation and config bridge.
 - In-game cosmetic rendering and permissions.
 
-Offline profiles are only for offline-mode servers. The six HUD switches are written to the native client's `horizon-extras.txt` before launch, preserving its other settings; RAM and cosmetics are still preferences only. The release checksum detects transfer/corruption errors; releases are not currently cryptographically signed by this launcher.
+Offline profiles are only for offline-mode servers. The twelve PvP/HUD switches are written to the native client's `horizon-extras.txt` before launch, preserving its other settings. Crosshair shape and detailed per-widget layout remain configurable in-game under **Options → Horizon Settings → PvP & HUD**. RAM and cosmetic selection are still preferences only; the cosmetics shown in the menu are not rendered in-game. The release checksum detects transfer/corruption errors; releases are not currently cryptographically signed by this launcher.
 
 ## Preview
 

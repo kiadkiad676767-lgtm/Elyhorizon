@@ -13,13 +13,19 @@ use std::{
 };
 
 const MAX_EXTRAS_FILE_BYTES: u64 = 1024 * 1024;
-const LAUNCHER_PVP_KEYS: [&str; 6] = [
+const LAUNCHER_PVP_KEYS: [&str; 12] = [
     "hudKeys",
     "hudCps",
     "hudArmour",
     "hudEffects",
     "hudFps",
     "crosshair",
+    "hudPing",
+    "hudCoords",
+    "hudCombo",
+    "hudReach",
+    "hudSpeed",
+    "hudClock",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,6 +45,12 @@ struct LauncherConfig {
     mod_potions: bool,
     mod_crosshair: bool,
     mod_fps: bool,
+    mod_ping: bool,
+    mod_coords: bool,
+    mod_combo: bool,
+    mod_reach: bool,
+    mod_speed: bool,
+    mod_clock: bool,
     theme_index: i32,
     background_index: i32,
     dim_index: i32,
@@ -68,6 +80,12 @@ impl Default for LauncherConfig {
             mod_potions: false,
             mod_crosshair: false,
             mod_fps: true,
+            mod_ping: false,
+            mod_coords: false,
+            mod_combo: false,
+            mod_reach: false,
+            mod_speed: false,
+            mod_clock: false,
             theme_index: 0,
             background_index: 0,
             dim_index: 1,
@@ -150,6 +168,12 @@ fn merge_launcher_pvp_settings(existing: &str, config: &LauncherConfig) -> Strin
         ("hudEffects", config.mod_potions),
         ("hudFps", config.mod_fps),
         ("crosshair", config.mod_crosshair),
+        ("hudPing", config.mod_ping),
+        ("hudCoords", config.mod_coords),
+        ("hudCombo", config.mod_combo),
+        ("hudReach", config.mod_reach),
+        ("hudSpeed", config.mod_speed),
+        ("hudClock", config.mod_clock),
     ];
     let mut merged = String::with_capacity(existing.len() + values.len() * 16);
     for line in existing.lines() {
@@ -317,6 +341,12 @@ fn apply(ui: &MainWindow, c: &LauncherConfig) {
     ui.set_mod_potions(c.mod_potions);
     ui.set_mod_crosshair(c.mod_crosshair);
     ui.set_mod_fps(c.mod_fps);
+    ui.set_mod_ping(c.mod_ping);
+    ui.set_mod_coords(c.mod_coords);
+    ui.set_mod_combo(c.mod_combo);
+    ui.set_mod_reach(c.mod_reach);
+    ui.set_mod_speed(c.mod_speed);
+    ui.set_mod_clock(c.mod_clock);
     set_accent(ui, c.theme_index);
 }
 
@@ -557,6 +587,12 @@ fn main() {
                 current.mod_potions = ui.get_mod_potions();
                 current.mod_crosshair = ui.get_mod_crosshair();
                 current.mod_fps = ui.get_mod_fps();
+                current.mod_ping = ui.get_mod_ping();
+                current.mod_coords = ui.get_mod_coords();
+                current.mod_combo = ui.get_mod_combo();
+                current.mod_reach = ui.get_mod_reach();
+                current.mod_speed = ui.get_mod_speed();
+                current.mod_clock = ui.get_mod_clock();
                 current.theme_index = ui.get_theme_index();
                 current.background_index = ui.get_background_index();
                 current.dim_index = ui.get_dim_index();
@@ -661,6 +697,12 @@ fn main() {
                 current.mod_potions = ui.get_mod_potions();
                 current.mod_crosshair = ui.get_mod_crosshair();
                 current.mod_fps = ui.get_mod_fps();
+                current.mod_ping = ui.get_mod_ping();
+                current.mod_coords = ui.get_mod_coords();
+                current.mod_combo = ui.get_mod_combo();
+                current.mod_reach = ui.get_mod_reach();
+                current.mod_speed = ui.get_mod_speed();
+                current.mod_clock = ui.get_mod_clock();
                 match NativeClientBackend.launch(&current) {
                     Ok(()) => {
                         ui.set_status_message("Native client process started.".into());
@@ -742,14 +784,20 @@ mod tests {
             mod_potions: false,
             mod_crosshair: true,
             mod_fps: false,
+            mod_ping: true,
+            mod_coords: false,
+            mod_combo: true,
+            mod_reach: false,
+            mod_speed: true,
+            mod_clock: false,
             ..Default::default()
         };
         let existing =
-            "# keep comment\nhudKeys:true\nhudBackground:false\nhudKeys:true\ncustomOption:keep\n";
+            "# keep comment\nhudKeys:true\nhudBackground:false\nhudKeys:true\ncustomOption:keep\nhudReach:false\n";
 
         assert_eq!(
             merge_launcher_pvp_settings(existing, &config),
-            "# keep comment\nhudBackground:false\ncustomOption:keep\nhudKeys:false\nhudCps:true\nhudArmour:true\nhudEffects:false\nhudFps:false\ncrosshair:true\n"
+            "# keep comment\nhudBackground:false\ncustomOption:keep\nhudKeys:false\nhudCps:true\nhudArmour:true\nhudEffects:false\nhudFps:false\ncrosshair:true\nhudPing:true\nhudCoords:false\nhudCombo:true\nhudReach:false\nhudSpeed:true\nhudClock:false\n"
         );
     }
 

@@ -226,6 +226,12 @@ export component MainWindow inherits Window {
     in-out property <bool> mod-potions: false;
     in-out property <bool> mod-crosshair: false;
     in-out property <bool> mod-fps: true;
+    in-out property <bool> mod-ping: false;
+    in-out property <bool> mod-coords: false;
+    in-out property <bool> mod-combo: false;
+    in-out property <bool> mod-reach: false;
+    in-out property <bool> mod-speed: false;
+    in-out property <bool> mod-clock: false;
 
     in-out property <int> theme-index: 0;
     in-out property <int> background-index: 0;
@@ -283,8 +289,8 @@ export component MainWindow inherits Window {
 
                 if root.active-page == "mods": VerticalLayout {
                     padding: 26px; spacing: 13px;
-                    Text { text: "Built-in mods"; color: #eef0f2; font-size: 24px; font-weight: 750; }
-                    Text { text: "Choose the HUD modules you want available in your profile."; color: #929ca8; font-size: 13px; }
+                    Text { text: "PvP & HUD"; color: #eef0f2; font-size: 24px; font-weight: 750; }
+                    Text { text: "Configure the native client's built-in overlays. Your choices are saved to this profile and applied when you launch."; color: #929ca8; font-size: 13px; }
                     GridLayout {
                         spacing: 9px;
                         Row {
@@ -299,11 +305,23 @@ export component MainWindow inherits Window {
                             ToggleRow { horizontal-stretch: 1; label: "Custom crosshair"; detail: "Store a preferred crosshair style"; enabled <=> root.mod-crosshair; toggled => { root.save-settings(); } }
                             ToggleRow { horizontal-stretch: 1; label: "FPS display"; detail: "Current frame-rate indicator"; enabled <=> root.mod-fps; toggled => { root.save-settings(); } }
                         }
+                        Row {
+                            ToggleRow { horizontal-stretch: 1; label: "Ping"; detail: "Your server-reported latency"; enabled <=> root.mod-ping; toggled => { root.save-settings(); } }
+                            ToggleRow { horizontal-stretch: 1; label: "Coordinates"; detail: "Position and facing direction"; enabled <=> root.mod-coords; toggled => { root.save-settings(); } }
+                        }
+                        Row {
+                            ToggleRow { horizontal-stretch: 1; label: "Combo counter"; detail: "Consecutive server-confirmed hits"; enabled <=> root.mod-combo; toggled => { root.save-settings(); } }
+                            ToggleRow { horizontal-stretch: 1; label: "Reach display"; detail: "Distance of your last registered hit"; enabled <=> root.mod-reach; toggled => { root.save-settings(); } }
+                        }
+                        Row {
+                            ToggleRow { horizontal-stretch: 1; label: "Speed"; detail: "Your ground movement speed"; enabled <=> root.mod-speed; toggled => { root.save-settings(); } }
+                            ToggleRow { horizontal-stretch: 1; label: "Clock"; detail: "Local time in your HUD"; enabled <=> root.mod-clock; toggled => { root.save-settings(); } }
+                        }
                     }
                     Rectangle { vertical-stretch: 1; }
                     Rectangle {
                         height: 42px; background: #1a2026; border-width: 1px; border-color: #303741; border-radius: 0px;
-                        Text { text: "These switches apply to the native client when launched here."; color: #98a1ac; font-size: 12px; vertical-alignment: center; }
+                        Text { text: "Informational HUD only. Server rules still apply; settings can also be edited in-game."; color: #98a1ac; font-size: 12px; vertical-alignment: center; }
                     }
                 }
 

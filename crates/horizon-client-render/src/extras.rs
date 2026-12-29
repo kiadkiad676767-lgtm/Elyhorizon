@@ -1064,7 +1064,7 @@ mod tests {
     #[test]
     fn king_launcher_hud_switches_are_read_as_pvp_settings() {
         let extras = Extras::parse(
-            "hudKeys:true\nhudCps:false\nhudArmour:true\nhudEffects:false\nhudFps:true\ncrosshair:false\n",
+            "hudKeys:true\nhudCps:false\nhudArmour:true\nhudEffects:false\nhudFps:true\ncrosshair:false\nhudPing:true\nhudCoords:false\nhudCombo:true\nhudReach:false\nhudSpeed:true\nhudClock:false\n",
         );
 
         assert!(extras.pvp.hud.keys);
@@ -1073,6 +1073,12 @@ mod tests {
         assert!(!extras.pvp.hud.effects);
         assert!(extras.pvp.hud.fps);
         assert!(!extras.pvp.crosshair.custom);
+        assert!(extras.pvp.hud.ping);
+        assert!(!extras.pvp.hud.coords);
+        assert!(extras.pvp.hud.combo);
+        assert!(!extras.pvp.hud.reach);
+        assert!(extras.pvp.hud.speed);
+        assert!(!extras.pvp.hud.clock);
     }
 
     #[test]

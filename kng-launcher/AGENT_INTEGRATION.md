@@ -30,12 +30,13 @@ Automatic Minecraft resource preparation is not implemented. Before describing l
 - `game_directory`
 - `equipped_cosmetic`
 - `check_updates_on_start`
-- `mod_keystrokes`, `mod_cps`, `mod_armor`, `mod_potions`, `mod_crosshair`, `mod_fps`
+- `mod_keystrokes`, `mod_cps`, `mod_armor`, `mod_potions`, `mod_crosshair`, `mod_fps`,
+  `mod_ping`, `mod_coords`, `mod_combo`, `mod_reach`, `mod_speed`, `mod_clock`
 - `offline_profiles`
 
 Keep this config backward-compatible. It uses `#[serde(default)]`, so new fields should have safe defaults.
 
-The six PvP/HUD switches currently sync through the game's existing `horizon-extras.txt` format. Any additional launcher-only values shared with the runtime need a versioned config contract and validation.
+The twelve PvP/HUD switches sync through the game's existing `horizon-extras.txt` format. Any additional launcher-only values shared with the runtime need a versioned config contract and validation.
 
 ## 4. Authentication
 
@@ -47,7 +48,7 @@ The six PvP/HUD switches currently sync through the game's existing `horizon-ext
 
 ## 5. Mods and cosmetics
 
-- The six launcher HUD switches are applied to the matching `horizon-extras.txt` settings at launch.
+- The twelve launcher HUD switches are applied to the matching `horizon-extras.txt` settings at launch.
 - Other settings are still preferences only until they are connected to real in-game modules.
 - Cosmetic selection currently stores an identifier. Add real cosmetic assets, renderer integration, and any required permission checks before describing cosmetics as functional in game.
 - Keep Home free of player/skin/avatar previews. Cosmetic catalog previews may show the item artwork only.
@@ -56,7 +57,7 @@ The six PvP/HUD switches currently sync through the game's existing `horizon-ext
 
 `src/updates.rs` checks the latest King Client repository release, selects the matching Windows/Linux/macOS archive, verifies its SHA-256 against `SHA256SUMS`, and extracts only the expected client executable into a versioned folder. Downloads and extraction run off the UI thread. The checksum is not a cryptographic signature, and rollback UI is not implemented. Connect authenticated signatures and progress reporting before claiming those capabilities. Connect the Servers page to a real server manager; do not invent ping or online status. Never overwrite user game data without explicit confirmation and a backup plan.
 
-The Settings page lets the player check and install a client update and control automatic update checks at launcher startup. The launcher applies its six PvP/HUD switches to the matching `horizon-extras.txt` keys before launching the native client, preserving all other game settings. The existing game release workflow builds the native client for supported platforms; publishing requires the repository Actions variable `HORIZON_ELY_CLIENT_ID` to be set to the public Ely.by Desktop application ID.
+The Settings page lets the player check and install a client update and control automatic update checks at launcher startup. The launcher applies its twelve PvP/HUD switches to the matching `horizon-extras.txt` keys before launching the native client, preserving all other game settings. The existing game release workflow builds the native client for supported platforms; publishing requires the repository Actions variable `HORIZON_ELY_CLIENT_ID` to be set to the public Ely.by Desktop application ID.
 
 ## 7. Verification checklist
 
