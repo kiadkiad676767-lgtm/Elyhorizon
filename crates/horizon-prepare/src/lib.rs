@@ -99,8 +99,10 @@ pub struct Options {
     pub root: PathBuf,
     /// Import the pinned game files from the player's own copy first (`--prepare`).
     pub import: bool,
-    /// The official launcher's game directory (`--minecraft-dir`, else HORIZON_MINECRAFT_DIR,
-    /// else the launcher's own).
+    /// Use the installed client jar as the server-side exporter input if no server jar is supplied.
+    pub client_as_server: bool,
+    /// The player's Minecraft Java game directory (`--minecraft-dir`, else HORIZON_MINECRAFT_DIR,
+    /// else the default launcher folder).
     pub minecraft_dir: Option<PathBuf>,
     /// The pinned server jar the player downloaded (`--server-jar`, else HORIZON_SERVER_JAR).
     pub server_jar: Option<PathBuf>,
@@ -653,6 +655,7 @@ fn prepare_impl(
                     options.minecraft_dir.as_deref(),
                     &options.inputs,
                     options.server_jar.as_deref(),
+                    options.client_as_server,
                     log,
                 )?;
             }

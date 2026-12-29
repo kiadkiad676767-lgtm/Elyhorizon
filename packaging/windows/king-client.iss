@@ -54,6 +54,12 @@ Type: files; Name: "{app}\horizon-client.exe"
 
 [Files]
 Source: "{#PayloadDir}\king-client-launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\horizon-client.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\horizon-prepare.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\research-lock.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\crates\horizon-prepare\*"; DestDir: "{app}\crates\horizon-prepare"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PayloadDir}\mods\horizon\src\test\java\*"; DestDir: "{app}\mods\horizon\src\test\java"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PayloadDir}\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#PayloadDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\README.txt"; DestDir: "{app}"; Flags: ignoreversion

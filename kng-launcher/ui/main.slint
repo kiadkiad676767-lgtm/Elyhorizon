@@ -211,7 +211,10 @@ export component MainWindow inherits Window {
     in-out property <string> player-name: "Player";
     in-out property <int> ram-gb: 4;
     in-out property <string> game-directory: "./king-client-game";
+    in-out property <string> minecraft-source-directory: "";
     in-out property <string> prepared-resources-directory: "";
+    in-out property <bool> prepare-busy: false;
+    in-out property <string> prepare-status: "Select your installed Minecraft Java game folder.";
     in-out property <string> server-address: "";
     in-out property <[string]> saved-servers: [];
     in-out property <string> status-message: "Install the native client from Updates to play";
@@ -257,6 +260,9 @@ export component MainWindow inherits Window {
     callback check-updates();
     callback install-update();
     callback equip-cosmetic(string);
+    callback browse-minecraft-directory();
+    callback browse-resources-directory();
+    callback prepare-resources();
 
     Image { width: 100%; height: 100%; source: root.backdrop; image-fit: cover; }
     Rectangle { background: #070a0e.with-alpha(root.active-page == "home" ? root.dim-index * 0.18 : 0.82); }
@@ -408,15 +414,34 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         spacing: 8px;
                         SettingField { horizontal-stretch: 1; label: "Player name"; value <=> root.player-name; }
-                        SettingField { horizontal-stretch: 1; label: "Game folder"; value <=> root.game-directory; }
+                        SettingField { horizontal-stretch: 1; label: "Horizon saves/settings folder"; value <=> root.game-directory; }
                         SettingField { horizontal-stretch: 1; label: "Java arguments"; value <=> root.jvm-args; }
                     }
-                    SettingField {
-                        label: "Prepared Horizon resources folder";
-                        value <=> root.prepared-resources-directory;
+                    Text {
+                        text: "Choose your installed Minecraft Java game folder. King prepares Horizon resources locally from those files; it does not download Minecraft.";
+                        color: #929ca8; font-size: 12px;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        SettingField { horizontal-stretch: 1; label: "Minecraft Java game folder (source)"; value <=> root.minecraft-source-directory; }
+                        SecondaryButton { width: 120px; label: "BROWSE…"; clicked => { root.browse-minecraft-directory(); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        SettingField { horizontal-stretch: 1; label: "Prepared Horizon resources folder (output)"; value <=> root.prepared-resources-directory; }
+                        SecondaryButton { width: 120px; label: "BROWSE…"; clicked => { root.browse-resources-directory(); } }
+                    }
+                    HorizontalLayout {
+                        alignment: start; spacing: 8px;
+                        PrimaryButton {
+                            width: 220px;
+                            label: root.prepare-busy ? "PREPARING…" : "PREPARE HORIZON RESOURCES";
+                            clicked => { if (!root.prepare-busy) { root.prepare-resources(); } }
+                        }
+                        Text { text: root.prepare-status; color: Theme.accent; font-size: 12px; vertical-alignment: center; }
                     }
                     Text {
-                        text: "Use a prepared folder containing horizon-resources.json for Minecraft 26.3. The launcher does not download or copy Minecraft files.";
+                        text: "For this client version (26.3), the selected Java folder must already contain its game files. Preparation stays on this computer.";
                         color: #929ca8; font-size: 12px;
                     }
                     HorizontalLayout {

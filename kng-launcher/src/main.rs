@@ -7,9 +7,9 @@ use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::{Read, Write},
+    io::{BufRead, Read, Write},
     path::{Path, PathBuf},
-    process::{self, Command},
+    process::{self, Command, Stdio},
 };
 
 const MAX_EXTRAS_FILE_BYTES: u64 = 1024 * 1024;
@@ -38,6 +38,7 @@ struct LauncherConfig {
     installed_client_version: Option<String>,
     selected_edition: String,
     game_directory: String,
+    minecraft_source_directory: String,
     prepared_resources_directory: String,
     equipped_cosmetic: String,
     mod_keystrokes: bool,
@@ -76,6 +77,7 @@ impl Default for LauncherConfig {
             installed_client_version: None,
             selected_edition: "Native Client".to_string(),
             game_directory: default_game_directory(),
+            minecraft_source_directory: String::new(),
             prepared_resources_directory: PathBuf::from(default_game_directory())
                 .join("resources")
                 .to_string_lossy()
@@ -150,6 +152,157 @@ fn validate_prepared_resources(directory: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn launcher_directory() -> Result<PathBuf, String> {
+    std::env::current_exe()
+        .map_err(|error| format!("Could not locate the launcher: {error}"))?
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| "Could not resolve the launcher folder.".to_owned())
+}
+
+fn report_prepare_status(weak: &slint::Weak<MainWindow>, text: String) {
+    let weak = weak.clone();
+    if let Err(error) = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_prepare_status(text.into());
+        }
+    }) {
+        eprintln!("Could not update resource preparation status: {error}");
+    }
+}
+
+fn prepare_resources(
+    source_directory: &Path,
+    output_directory: &Path,
+    report: impl Fn(String),
+) -> Result<(), String> {
+    let source_directory = fs::canonicalize(source_directory).map_err(|error| {
+        format!(
+            "Could not open Minecraft Java game folder {}: {error}",
+            source_directory.display()
+        )
+    })?;
+    if !source_directory.is_dir() {
+        return Err(format!(
+            "Minecraft Java game folder is not a directory: {}",
+            source_directory.display()
+        ));
+    }
+    let output_directory = std::path::absolute(output_directory)
+        .map_err(|error| format!("Could not resolve Horizon resources folder: {error}"))?;
+    let output_directory = if output_directory.exists() {
+        fs::canonicalize(&output_directory).map_err(|error| {
+            format!(
+                "Could not open Horizon resources folder {}: {error}",
+                output_directory.display()
+            )
+        })?
+    } else {
+        output_directory
+    };
+    if output_directory.starts_with(&source_directory) {
+        return Err(
+            "Prepared resources must be outside the selected Minecraft Java folder.".into(),
+        );
+    }
+    let root = launcher_directory()?;
+    let preparer = root.join(if cfg!(windows) {
+        "horizon-prepare.exe"
+    } else {
+        "horizon-prepare"
+    });
+    if !preparer.is_file() {
+        return Err(format!(
+            "The bundled Horizon resource preparer is missing: {}",
+            preparer.display()
+        ));
+    }
+    let java_home = root.join("runtime");
+    let java = java_home
+        .join("bin")
+        .join(if cfg!(windows) { "java.exe" } else { "java" });
+    let javac = java_home
+        .join("bin")
+        .join(if cfg!(windows) { "javac.exe" } else { "javac" });
+    if !java.is_file() || !javac.is_file() {
+        return Err(format!(
+            "The bundled Java 25 preparation runtime is incomplete in {}.",
+            java_home.display()
+        ));
+    }
+    let mut child = Command::new(&preparer)
+        .arg("--prepare")
+        .arg("--complete")
+        .arg("--client-as-server")
+        .arg("--minecraft-dir")
+        .arg(&source_directory)
+        .arg("--root")
+        .arg(&root)
+        .arg("--output")
+        .arg(&output_directory)
+        .arg("--java-home")
+        .arg(&java_home)
+        .arg("--progress")
+        .arg("json")
+        .current_dir(&root)
+        .env("JAVA_HOME", &java_home)
+        .env_remove("HORIZON_SERVER_JAR")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Could not start Horizon resource preparation: {error}"))?;
+
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "Could not capture Horizon preparer errors.".to_owned())?;
+    let stderr_reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        std::io::BufReader::new(stderr).read_to_string(&mut text)?;
+        Ok::<_, std::io::Error>(text)
+    });
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Could not capture Horizon preparer progress.".to_owned())?;
+    let mut preparer_error = None;
+    for line in std::io::BufReader::new(stdout).lines() {
+        let line = line.map_err(|error| format!("Could not read preparer progress: {error}"))?;
+        if let Ok(progress) = serde_json::from_str::<serde_json::Value>(&line) {
+            if let Some(message) = progress.get("message").and_then(serde_json::Value::as_str) {
+                report(message.to_owned());
+            } else if let Some(fraction) =
+                progress.get("fraction").and_then(serde_json::Value::as_f64)
+            {
+                report(format!(
+                    "Preparing Horizon resources: {:.0}%",
+                    fraction.clamp(0.0, 1.0) * 100.0
+                ));
+            } else if let Some(error) = progress.get("error").and_then(serde_json::Value::as_str) {
+                preparer_error = Some(error.to_owned());
+                report(error.to_owned());
+            }
+        } else if !line.is_empty() {
+            report(line);
+        }
+    }
+    let status = child
+        .wait()
+        .map_err(|error| format!("Could not wait for Horizon preparation: {error}"))?;
+    let stderr = stderr_reader
+        .join()
+        .map_err(|_| "Horizon preparer error reader failed.".to_owned())?
+        .map_err(|error| format!("Could not read Horizon preparer errors: {error}"))?;
+    if !status.success() {
+        let details = preparer_error
+            .or_else(|| (!stderr.trim().is_empty()).then(|| stderr.trim().to_owned()))
+            .unwrap_or_else(|| format!("Process exited with {status}."));
+        return Err(format!("Horizon resource preparation failed: {details}"));
+    }
+    validate_prepared_resources(&output_directory)
+}
+
 fn config_path() -> PathBuf {
     if let Some(proj) = ProjectDirs::from("com", "KingClient", "KingClient") {
         proj.config_dir().join("launcher.json")
@@ -159,7 +312,37 @@ fn config_path() -> PathBuf {
 }
 
 fn load_config() -> Result<LauncherConfig, String> {
-    load_config_from(&config_path())
+    load_config_from(&config_path()).map(|config| {
+        let bundled_client = std::env::current_exe()
+            .ok()
+            .and_then(|executable| executable.parent().map(Path::to_path_buf))
+            .map(|directory| {
+                directory.join(if cfg!(windows) {
+                    "horizon-client.exe"
+                } else {
+                    "horizon-client"
+                })
+            })
+            .filter(|executable| executable.is_file());
+        with_bundled_client(config, bundled_client)
+    })
+}
+
+fn with_bundled_client(
+    mut config: LauncherConfig,
+    bundled_client: Option<PathBuf>,
+) -> LauncherConfig {
+    if config
+        .installed_client
+        .as_ref()
+        .is_none_or(|executable| !executable.is_file())
+    {
+        if let Some(executable) = bundled_client.filter(|path| path.is_file()) {
+            config.installed_client = Some(executable);
+            config.installed_client_version = Some(GAME_VERSION.to_owned());
+        }
+    }
+    config
 }
 
 fn load_config_from(path: &Path) -> Result<LauncherConfig, String> {
@@ -444,6 +627,7 @@ fn apply(ui: &MainWindow, c: &LauncherConfig) {
     );
     ui.set_selected_edition(c.selected_edition.clone().into());
     ui.set_game_directory(c.game_directory.clone().into());
+    ui.set_minecraft_source_directory(c.minecraft_source_directory.clone().into());
     ui.set_prepared_resources_directory(c.prepared_resources_directory.clone().into());
     ui.set_server_address(c.selected_server.clone().unwrap_or_default().into());
     ui.set_saved_servers(server_model(&c.saved_servers));
@@ -702,6 +886,8 @@ fn main() {
                 current.version = GAME_VERSION.to_string();
                 current.selected_edition = ui.get_selected_edition().to_string();
                 current.game_directory = ui.get_game_directory().to_string();
+                current.minecraft_source_directory =
+                    ui.get_minecraft_source_directory().to_string();
                 current.prepared_resources_directory =
                     ui.get_prepared_resources_directory().to_string();
                 current.equipped_cosmetic = ui.get_equipped_cosmetic().to_string();
@@ -735,6 +921,103 @@ fn main() {
         }
     });
 
+    ui.on_browse_minecraft_directory({
+        let weak = ui.as_weak();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut dialog =
+                rfd::FileDialog::new().set_title("Select your Minecraft Java game folder");
+            let current = ui.get_minecraft_source_directory().to_string();
+            if Path::new(&current).is_dir() {
+                dialog = dialog.set_directory(current);
+            }
+            if let Some(directory) = dialog.pick_folder() {
+                ui.set_minecraft_source_directory(directory.display().to_string().into());
+                ui.invoke_save_settings();
+            }
+        }
+    });
+
+    ui.on_browse_resources_directory({
+        let weak = ui.as_weak();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut dialog =
+                rfd::FileDialog::new().set_title("Select the Horizon resources output folder");
+            let current = ui.get_prepared_resources_directory().to_string();
+            if Path::new(&current).is_dir() {
+                dialog = dialog.set_directory(current);
+            }
+            if let Some(directory) = dialog.pick_folder() {
+                ui.set_prepared_resources_directory(directory.display().to_string().into());
+                ui.invoke_save_settings();
+            }
+        }
+    });
+
+    ui.on_prepare_resources({
+        let weak = ui.as_weak();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if ui.get_prepare_busy() {
+                return;
+            }
+            let source = PathBuf::from(ui.get_minecraft_source_directory().to_string());
+            let output = PathBuf::from(ui.get_prepared_resources_directory().to_string());
+            if source.as_os_str().is_empty() {
+                ui.set_prepare_status("Select the Minecraft Java game folder first.".into());
+                return;
+            }
+            if output.as_os_str().is_empty() {
+                ui.set_prepare_status("Select a Horizon resources output folder first.".into());
+                return;
+            }
+            let mut config = match load_config() {
+                Ok(config) => config,
+                Err(error) => {
+                    ui.set_prepare_status(format!("Could not load settings: {error}").into());
+                    return;
+                }
+            };
+            config.minecraft_source_directory = source.to_string_lossy().into_owned();
+            config.prepared_resources_directory = output.to_string_lossy().into_owned();
+            if let Err(error) = save_config(&config) {
+                ui.set_prepare_status(
+                    format!("Could not save preparation settings: {error}").into(),
+                );
+                return;
+            }
+            ui.set_prepare_busy(true);
+            ui.set_prepare_status("Starting local Minecraft resource preparation…".into());
+            ui.set_status_message("Preparing Horizon resources from your local game files…".into());
+            let weak = ui.as_weak();
+            std::thread::spawn(move || {
+                let result = prepare_resources(&source, &output, |message| {
+                    report_prepare_status(&weak, message);
+                });
+                let weak = weak.clone();
+                if let Err(error) = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = weak.upgrade() else { return };
+                    ui.set_prepare_busy(false);
+                    match result {
+                        Ok(()) => {
+                            ui.set_prepare_status("Resources prepared and ready to launch.".into());
+                            ui.set_status_message(
+                                "Horizon resources are ready. Select PLAY.".into(),
+                            );
+                        }
+                        Err(error) => {
+                            ui.set_prepare_status(format!("Preparation failed: {error}").into());
+                            ui.set_status_message("Could not prepare Horizon resources.".into());
+                        }
+                    }
+                }) {
+                    eprintln!("Could not show resource preparation result: {error}");
+                }
+            });
+        }
+    });
+
     let weak = ui.as_weak();
     ui.on_create_offline_profile({
         let weak = weak.clone();
@@ -764,6 +1047,8 @@ fn main() {
                 current.version = GAME_VERSION.to_string();
                 current.selected_edition = ui.get_selected_edition().to_string();
                 current.game_directory = ui.get_game_directory().to_string();
+                current.minecraft_source_directory =
+                    ui.get_minecraft_source_directory().to_string();
                 current.prepared_resources_directory =
                     ui.get_prepared_resources_directory().to_string();
                 current.equipped_cosmetic = ui.get_equipped_cosmetic().to_string();
@@ -893,6 +1178,8 @@ fn main() {
                 current.version = GAME_VERSION.to_string();
                 current.selected_edition = ui.get_selected_edition().to_string();
                 current.game_directory = ui.get_game_directory().to_string();
+                current.minecraft_source_directory =
+                    ui.get_minecraft_source_directory().to_string();
                 current.prepared_resources_directory =
                     ui.get_prepared_resources_directory().to_string();
                 current.selected_server = match ui.get_server_address().to_string().trim() {
@@ -1006,9 +1293,50 @@ mod tests {
 
         let config = load_config_from(&path).unwrap();
         assert_eq!(config.player_name, "OldProfile");
+        assert!(config.minecraft_source_directory.is_empty());
         assert!(config.installed_client.is_none());
         assert!(config.installed_client_version.is_none());
         assert!(config.check_updates_on_start);
+    }
+
+    #[test]
+    fn bundled_client_is_selected_when_no_valid_install_is_configured() {
+        let directory = tempfile::tempdir().unwrap();
+        let bundled = directory.path().join("horizon-client.exe");
+        fs::write(&bundled, b"client").unwrap();
+
+        let config = with_bundled_client(LauncherConfig::default(), Some(bundled.clone()));
+
+        assert_eq!(config.installed_client.as_deref(), Some(bundled.as_path()));
+        assert_eq!(
+            config.installed_client_version.as_deref(),
+            Some(GAME_VERSION)
+        );
+    }
+
+    #[test]
+    fn bundled_client_does_not_replace_a_valid_installed_client() {
+        let directory = tempfile::tempdir().unwrap();
+        let installed = directory.path().join("installed-client.exe");
+        let bundled = directory.path().join("horizon-client.exe");
+        fs::write(&installed, b"installed").unwrap();
+        fs::write(&bundled, b"bundled").unwrap();
+        let config = LauncherConfig {
+            installed_client: Some(installed.clone()),
+            installed_client_version: Some("previous-version".to_owned()),
+            ..LauncherConfig::default()
+        };
+
+        let config = with_bundled_client(config, Some(bundled));
+
+        assert_eq!(
+            config.installed_client.as_deref(),
+            Some(installed.as_path())
+        );
+        assert_eq!(
+            config.installed_client_version.as_deref(),
+            Some("previous-version")
+        );
     }
 
     #[test]

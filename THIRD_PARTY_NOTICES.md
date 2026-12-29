@@ -1,5 +1,11 @@
 # Third-party notices
 
+## Eclipse Temurin JDK
+
+The Windows King Client installer includes Eclipse Temurin JDK 25 for local Minecraft resource
+preparation. Its upstream license and notices are included in the installer's `runtime` directory.
+See [Eclipse Adoptium](https://adoptium.net/temurin/).
+
 ## cap-std / cap-fs-ext
 
 `horizon-client` directly uses `cap-std` and `cap-fs-ext` 3.4.6 from

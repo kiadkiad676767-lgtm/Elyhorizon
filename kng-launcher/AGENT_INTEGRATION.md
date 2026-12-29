@@ -15,11 +15,11 @@ Use this project as the native Rust + Slint desktop launcher for the KING CLIENT
 
 ## 2. Native client launch
 
-`src/main.rs` launches the native `horizon-client` binary installed by the Updates control. It passes `--game-dir`, the configured `--resources` path, `--name`, and the optional `--fullscreen` argument. The resources path must already contain a valid `horizon-resources.json` for Minecraft 26.3; this launcher validates it but does not prepare or download Minecraft files. The installer does not include the client binary; the launcher fetches the platform archive from the latest published `kng-client-v*` release in the King Client repository.
+`src/main.rs` launches the native `horizon-client` binary bundled by the Windows installer or installed by the Updates control. It passes `--game-dir`, the configured `--resources` path, `--name`, and the optional `--fullscreen` argument. The Settings page can invoke the bundled `horizon-prepare.exe` against the user's selected Minecraft Java game folder; the installer includes `research-lock.json`, the preparer's source inputs, and a Java 25 JDK. Preparation is local and validates the pinned 26.3 files; no Minecraft files are bundled or downloaded.
 
 The Servers page persists up to 20 validated addresses and launches with `--server`. It does not probe servers or provide ping/status. The current profile is offline-only, so only offline-mode servers can authenticate it.
 
-Automatic Minecraft resource preparation is not implemented. Before describing launch as fully playable, connect the supported resource-preparation flow, test startup with a clean game directory, and report child-process startup failures to the UI.
+The Java game folder is preparation input only. Keep it separate from the native client's saves/settings folder (`--game-dir`) and output resource folder (`--resources`). Offline profiles work only with offline-mode servers.
 
 ## 3. Shared settings contract
 
@@ -30,6 +30,7 @@ Automatic Minecraft resource preparation is not implemented. Before describing l
 - `version`
 - `selected_edition`
 - `game_directory`
+- `minecraft_source_directory`
 - `equipped_cosmetic`
 - `check_updates_on_start`
 - `mod_keystrokes`, `mod_cps`, `mod_armor`, `mod_potions`, `mod_crosshair`, `mod_fps`,
@@ -74,7 +75,8 @@ The Settings page lets the player check and install a client update and control 
 - Create an offline profile and confirm it is labelled local/offline.
 - Equip each cosmetic and confirm selection persistence.
 - Verify update discovery, archive checksum failure, extraction, and installation on Windows.
-- Select prepared resources for the pinned Minecraft version and confirm Launch passes that folder; reject missing, malformed, and mismatched manifests.
+- Verify the Windows installer installs both executables and the launcher discovers its bundled game client.
+- Select a local Minecraft Java game folder, prepare resources through the bundled preparer, and confirm Launch passes that output folder; reject missing, malformed, and mismatched manifests.
 - Verify Launch uses the installed executable and reports missing resources and process errors.
 
 ## 8. Required delivery
