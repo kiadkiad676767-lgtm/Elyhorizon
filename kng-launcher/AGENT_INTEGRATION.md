@@ -29,6 +29,7 @@ Automatic Minecraft resource preparation is not implemented. Before describing l
 - `selected_edition`
 - `game_directory`
 - `equipped_cosmetic`
+- `check_updates_on_start`
 - `mod_keystrokes`, `mod_cps`, `mod_armor`, `mod_potions`, `mod_crosshair`, `mod_fps`
 - `offline_profiles`
 
@@ -54,6 +55,8 @@ Create a versioned shared config format between launcher and Minecraft runtime. 
 ## 6. Installer, servers, and updater
 
 `src/updates.rs` checks the latest King Client repository release, selects the matching Windows/Linux/macOS archive, verifies its SHA-256 against `SHA256SUMS`, and extracts only the expected client executable into a versioned folder. Downloads and extraction run off the UI thread. The checksum is not a cryptographic signature, and rollback UI is not implemented. Connect authenticated signatures and progress reporting before claiming those capabilities. Connect the Servers page to a real server manager; do not invent ping or online status. Never overwrite user game data without explicit confirmation and a backup plan.
+
+The Settings page lets the player check and install a client update and control automatic update checks at launcher startup. The existing game release workflow builds the native client for supported platforms; publishing requires the repository Actions variable `HORIZON_ELY_CLIENT_ID` to be set to the public Ely.by Desktop application ID.
 
 ## 7. Verification checklist
 

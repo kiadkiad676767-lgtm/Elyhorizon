@@ -35,6 +35,7 @@ struct LauncherConfig {
     resolution_index: i32,
     fullscreen: bool,
     close_on_launch: bool,
+    check_updates_on_start: bool,
     jvm_args: String,
     offline_profiles: Vec<String>,
 }
@@ -63,6 +64,7 @@ impl Default for LauncherConfig {
             resolution_index: 0,
             fullscreen: false,
             close_on_launch: false,
+            check_updates_on_start: true,
             jvm_args: String::new(),
             offline_profiles: vec!["Player".to_string()],
         }
@@ -212,6 +214,7 @@ fn apply(ui: &MainWindow, c: &LauncherConfig) {
     ui.set_resolution_index(c.resolution_index);
     ui.set_fullscreen(c.fullscreen);
     ui.set_close_on_launch(c.close_on_launch);
+    ui.set_check_updates_on_start(c.check_updates_on_start);
     ui.set_jvm_args(c.jvm_args.clone().into());
     ui.set_mod_keystrokes(c.mod_keystrokes);
     ui.set_mod_cps(c.mod_cps);
@@ -277,7 +280,14 @@ fn main() {
             })
             .into(),
     );
-    ui.set_update_status("Checking your GitHub repository…".into());
+    ui.set_update_status(
+        if config.check_updates_on_start {
+            "Checking your GitHub repository…"
+        } else {
+            "Automatic update checks are off. Check manually in Settings."
+        }
+        .into(),
+    );
     let latest_release = std::sync::Arc::new(std::sync::Mutex::new(None::<updates::Release>));
 
     ui.on_check_updates({
@@ -459,6 +469,7 @@ fn main() {
                 current.resolution_index = ui.get_resolution_index();
                 current.fullscreen = ui.get_fullscreen();
                 current.close_on_launch = ui.get_close_on_launch();
+                current.check_updates_on_start = ui.get_check_updates_on_start();
                 current.jvm_args = ui.get_jvm_args().to_string();
 
                 match save_config(&current) {
@@ -568,7 +579,9 @@ fn main() {
         }
     });
 
-    ui.invoke_check_updates();
+    if config.check_updates_on_start {
+        ui.invoke_check_updates();
+    }
 
     ui.run().unwrap_or_else(|error| {
         eprintln!("KING CLIENT exited with an error: {error}");
@@ -610,5 +623,18 @@ mod tests {
         assert_eq!(config.player_name, "OldProfile");
         assert!(config.installed_client.is_none());
         assert!(config.installed_client_version.is_none());
+        assert!(config.check_updates_on_start);
+    }
+
+    #[test]
+    fn automatic_update_check_preference_round_trips() {
+        let config = LauncherConfig {
+            check_updates_on_start: false,
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&config).unwrap();
+        let restored: LauncherConfig = serde_json::from_str(&json).unwrap();
+
+        assert!(!restored.check_updates_on_start);
     }
 }

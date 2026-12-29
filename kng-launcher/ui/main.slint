@@ -234,6 +234,7 @@ export component MainWindow inherits Window {
     in-out property <int> resolution-index: 0;
     in-out property <bool> fullscreen;
     in-out property <bool> close-on-launch;
+    in-out property <bool> check-updates-on-start: true;
     in-out property <string> jvm-args;
     property <image> backdrop: background-index == 1 ? @image-url("../assets/feature-mountains.png") : background-index == 2 ? @image-url("../assets/feature-river.png") : background-index == 3 ? @image-url("../assets/feature-cabin.png") : @image-url("../assets/home-world.png");
     callback theme-changed();
@@ -370,6 +371,33 @@ export component MainWindow inherits Window {
                         PrimaryButton { width: 160px; label: "Save"; clicked => { root.save-settings(); } }
                         SecondaryButton { width: 160px; label: "Reset to defaults"; clicked => { root.reset-settings(); } }
                     }
+                    Text { text: "Client updates"; color: #ffffff; font-size: 18px; font-weight: 800; }
+                    Text {
+                        text: root.client-version == "" ? "Installed version: not installed" : "Installed version: " + root.client-version;
+                        color: #c2c9d2; font-size: 13px;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        ToggleRow {
+                            horizontal-stretch: 1;
+                            height: 54px;
+                            label: "Check at startup";
+                            detail: "Look for a client release when the launcher opens";
+                            enabled <=> root.check-updates-on-start;
+                            toggled => { root.save-settings(); }
+                        }
+                        SecondaryButton {
+                            width: 190px;
+                            label: root.update-busy ? "PLEASE WAIT…" : root.update-button-label;
+                            clicked => {
+                                if (!root.update-busy) {
+                                    if (root.update-available) { root.install-update(); }
+                                    else { root.check-updates(); }
+                                }
+                            }
+                        }
+                    }
+                    Text { text: root.update-status; color: Theme.accent; font-size: 12px; }
                 }
             }
         }
