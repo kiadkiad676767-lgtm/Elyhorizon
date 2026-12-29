@@ -15,7 +15,9 @@ Use this project as the native Rust + Slint desktop launcher for the KING CLIENT
 
 ## 2. Native client launch
 
-`src/main.rs` launches the native `horizon-client` binary installed by the Updates control. It passes `--game-dir`, `--name`, and the optional `--fullscreen` argument. The installer does not include that binary; the launcher fetches the platform archive from the latest published `kng-client-v*` release in the King Client repository.
+`src/main.rs` launches the native `horizon-client` binary installed by the Updates control. It passes `--game-dir`, the configured `--resources` path, `--name`, and the optional `--fullscreen` argument. The resources path must already contain a valid `horizon-resources.json` for Minecraft 26.3; this launcher validates it but does not prepare or download Minecraft files. The installer does not include the client binary; the launcher fetches the platform archive from the latest published `kng-client-v*` release in the King Client repository.
+
+The Servers page persists up to 20 validated addresses and launches with `--server`. It does not probe servers or provide ping/status. The current profile is offline-only, so only offline-mode servers can authenticate it.
 
 Automatic Minecraft resource preparation is not implemented. Before describing launch as fully playable, connect the supported resource-preparation flow, test startup with a clean game directory, and report child-process startup failures to the UI.
 
@@ -55,7 +57,7 @@ The twelve PvP/HUD switches sync through the game's existing `horizon-extras.txt
 
 ## 6. Installer, servers, and updater
 
-`src/updates.rs` checks the latest King Client repository release, selects the matching Windows/Linux/macOS archive, verifies its SHA-256 against `SHA256SUMS`, and extracts only the expected client executable into a versioned folder. Downloads and extraction run off the UI thread. The checksum is not a cryptographic signature, and rollback UI is not implemented. Connect authenticated signatures and progress reporting before claiming those capabilities. Connect the Servers page to a real server manager; do not invent ping or online status. Never overwrite user game data without explicit confirmation and a backup plan.
+`src/updates.rs` checks the latest King Client repository release, selects the matching Windows/Linux/macOS archive, verifies its SHA-256 against `SHA256SUMS`, and extracts only the expected client executable into a versioned folder. Downloads and extraction run off the UI thread. The checksum is not a cryptographic signature, and rollback UI is not implemented. Add authenticated signatures and progress reporting before claiming those capabilities. Do not invent ping or online status. Never overwrite user game data without explicit confirmation and a backup plan.
 
 The Settings page lets the player check and install a client update and control automatic update checks at launcher startup. The launcher applies its twelve PvP/HUD switches to the matching `horizon-extras.txt` keys before launching the native client, preserving all other game settings. The existing game release workflow builds the native client for supported platforms; publishing requires the repository Actions variable `HORIZON_ELY_CLIENT_ID` to be set to the public Ely.by Desktop application ID.
 
@@ -72,6 +74,7 @@ The Settings page lets the player check and install a client update and control 
 - Create an offline profile and confirm it is labelled local/offline.
 - Equip each cosmetic and confirm selection persistence.
 - Verify update discovery, archive checksum failure, extraction, and installation on Windows.
+- Select prepared resources for the pinned Minecraft version and confirm Launch passes that folder; reject missing, malformed, and mismatched manifests.
 - Verify Launch uses the installed executable and reports missing resources and process errors.
 
 ## 8. Required delivery

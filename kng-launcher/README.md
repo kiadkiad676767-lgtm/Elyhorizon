@@ -52,19 +52,21 @@ On Windows, the executable will be at `target\release\king-client-launcher.exe`.
 - Checks the latest `kng-client-v*` release from `kiadkiad676767-lgtm/Elyhorizon`.
 - Installs the current platform's native client package only after validating the release asset's SHA-256 from `SHA256SUMS`.
 - Launches the installed native client with the configured game directory, offline player name, and fullscreen preference.
+- Launches with a user-selected, already prepared Horizon resource folder after validating its manifest and Minecraft version.
+- Saves up to 20 validated server addresses and launches directly into a selected server.
 - RAM adjustment controls and locally saved appearance/HUD preferences.
 - Cosmetic selection persistence.
 
 ## Not yet integrated
 
 - Official Microsoft OAuth/device-code authentication and secure token storage.
-- Automatic preparation/download of the Minecraft resource files required by the native runtime.
+- Automatic preparation of Minecraft resource files. Select an existing Horizon-prepared resource folder in Settings; it must contain `horizon-resources.json` for version 26.3.
 - Java Edition launching.
-- Actual server list, ping, and recent-server persistence.
+- Server ping/status and recent-server history.
 - In-game mod implementation and config bridge.
 - In-game cosmetic rendering and permissions.
 
-Offline profiles are only for offline-mode servers. The twelve PvP/HUD switches are written to the native client's `horizon-extras.txt` before launch, preserving its other settings. Crosshair shape and detailed per-widget layout remain configurable in-game under **Options → Horizon Settings → PvP & HUD**. RAM and cosmetic selection are still preferences only; the cosmetics shown in the menu are not rendered in-game. The release checksum detects transfer/corruption errors; releases are not currently cryptographically signed by this launcher.
+Offline profiles are only for offline-mode servers; this launcher does not provide Microsoft authentication. Put your already prepared 26.3 resources folder path in Settings; the launcher validates its manifest and passes it to the game without copying or downloading the files. Saved server addresses are local preferences, and Join passes the selected address to the game without probing or reporting server status. The twelve PvP/HUD switches are written to the native client's `horizon-extras.txt` before launch, preserving its other settings. Crosshair shape and detailed per-widget layout remain configurable in-game under **Options → Horizon Settings → PvP & HUD**. RAM and cosmetic selection are still preferences only; the cosmetics shown in the menu are not rendered in-game. The release checksum detects transfer/corruption errors; releases are not currently cryptographically signed by this launcher.
 
 ## Preview
 

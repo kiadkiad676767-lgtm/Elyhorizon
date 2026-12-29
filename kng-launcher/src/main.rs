@@ -38,6 +38,7 @@ struct LauncherConfig {
     installed_client_version: Option<String>,
     selected_edition: String,
     game_directory: String,
+    prepared_resources_directory: String,
     equipped_cosmetic: String,
     mod_keystrokes: bool,
     mod_cps: bool,
@@ -61,6 +62,8 @@ struct LauncherConfig {
     check_updates_on_start: bool,
     jvm_args: String,
     offline_profiles: Vec<String>,
+    saved_servers: Vec<String>,
+    selected_server: Option<String>,
 }
 
 impl Default for LauncherConfig {
@@ -73,6 +76,10 @@ impl Default for LauncherConfig {
             installed_client_version: None,
             selected_edition: "Native Client".to_string(),
             game_directory: default_game_directory(),
+            prepared_resources_directory: PathBuf::from(default_game_directory())
+                .join("resources")
+                .to_string_lossy()
+                .into_owned(),
             equipped_cosmetic: "Royal Cape".to_string(),
             mod_keystrokes: true,
             mod_cps: true,
@@ -96,6 +103,8 @@ impl Default for LauncherConfig {
             check_updates_on_start: true,
             jvm_args: String::new(),
             offline_profiles: vec!["Player".to_string()],
+            saved_servers: Vec::new(),
+            selected_server: None,
         }
     }
 }
@@ -106,6 +115,39 @@ fn default_game_directory() -> String {
     } else {
         "./king-client-game".to_string()
     }
+}
+
+fn validate_prepared_resources(directory: &Path) -> Result<(), String> {
+    if !directory.is_dir() {
+        return Err(format!(
+            "Prepared Horizon resources folder does not exist: {}",
+            directory.display()
+        ));
+    }
+
+    let manifest = directory.join("horizon-resources.json");
+    let metadata = fs::metadata(&manifest)
+        .map_err(|error| format!("Could not read {}: {error}", manifest.display()))?;
+    if metadata.len() > 1024 * 1024 {
+        return Err(format!(
+            "{} exceeds the 1 MiB manifest limit.",
+            manifest.display()
+        ));
+    }
+    let contents = fs::read_to_string(&manifest)
+        .map_err(|error| format!("Could not read {}: {error}", manifest.display()))?;
+    let value: serde_json::Value = serde_json::from_str(&contents)
+        .map_err(|error| format!("Invalid {}: {error}", manifest.display()))?;
+    let version = value
+        .get("minecraft")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| format!("{} has no Minecraft version.", manifest.display()))?;
+    if version != GAME_VERSION {
+        return Err(format!(
+            "Prepared resources are for Minecraft {version}, but this client needs {GAME_VERSION}."
+        ));
+    }
+    Ok(())
 }
 
 fn config_path() -> PathBuf {
@@ -156,6 +198,61 @@ fn validate_offline_player_name(player_name: &str) -> Result<(), String> {
         return Err(
             "Offline player names must be 1–16 letters, numbers, or underscores.".to_owned(),
         );
+    }
+    Ok(())
+}
+
+fn validate_server_address(address: &str) -> Result<(), String> {
+    let address = address.trim();
+    if address.is_empty() || address.len() > 255 || address.bytes().any(|b| b.is_ascii_whitespace())
+    {
+        return Err("Enter a server address without spaces (up to 255 characters).".to_owned());
+    }
+
+    let (host, port, ipv6) = if let Some(rest) = address.strip_prefix('[') {
+        let (host, suffix) = rest
+            .split_once(']')
+            .ok_or_else(|| "IPv6 addresses must be enclosed in brackets.".to_owned())?;
+        host.parse::<std::net::Ipv6Addr>()
+            .map_err(|_| "Enter a valid IPv6 address in brackets.".to_owned())?;
+        let port = if suffix.is_empty() {
+            None
+        } else {
+            Some(
+                suffix
+                    .strip_prefix(':')
+                    .ok_or_else(|| "Expected :port after the IPv6 address.".to_owned())?,
+            )
+        };
+        (host, port, true)
+    } else {
+        let mut parts = address.split(':');
+        let host = parts.next().unwrap_or_default();
+        let port = parts.next();
+        if parts.next().is_some() {
+            return Err("IPv6 addresses must be enclosed in brackets.".to_owned());
+        }
+        (host, port, false)
+    };
+
+    if !ipv6
+        && (host.is_empty()
+            || !host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+            || host.starts_with('.')
+            || host.ends_with('.')
+            || host.contains("..")
+            || host.starts_with('-')
+            || host.ends_with('-'))
+    {
+        return Err("Enter a valid host name, IPv4 address, or bracketed IPv6 address.".to_owned());
+    }
+    if let Some(port) = port {
+        port.parse::<u16>()
+            .ok()
+            .filter(|port| *port != 0)
+            .ok_or_else(|| "Server port must be a number from 1 to 65535.".to_owned())?;
     }
     Ok(())
 }
@@ -282,14 +379,26 @@ impl LaunchBackend for NativeClientBackend {
         }
         let player_name = config.player_name.trim();
         validate_offline_player_name(player_name)?;
+        let resources_directory = PathBuf::from(&config.prepared_resources_directory);
+        validate_prepared_resources(&resources_directory)?;
         sync_launcher_pvp_settings(&game_directory, config)?;
         let mut command = Command::new(executable);
         command
             .arg("--game-dir")
             .arg(&game_directory)
+            .arg("--resources")
+            .arg(&resources_directory)
             .arg("--name")
             .arg(player_name)
             .current_dir(&game_directory);
+        if let Some(server) = config
+            .selected_server
+            .as_deref()
+            .filter(|server| !server.is_empty())
+        {
+            validate_server_address(server)?;
+            command.arg("--server").arg(server);
+        }
         if config.fullscreen {
             command.arg("--fullscreen");
         }
@@ -314,6 +423,16 @@ fn set_accent(ui: &MainWindow, index: i32) {
         .set_accent(slint::Color::from_rgb_u8(r, g, b));
 }
 
+fn server_model(servers: &[String]) -> slint::ModelRc<slint::SharedString> {
+    slint::ModelRc::new(slint::VecModel::from(
+        servers
+            .iter()
+            .cloned()
+            .map(Into::into)
+            .collect::<Vec<slint::SharedString>>(),
+    ))
+}
+
 fn apply(ui: &MainWindow, c: &LauncherConfig) {
     ui.set_player_name(c.player_name.clone().into());
     ui.set_ram_gb(c.ram_gb.clamp(2, 32));
@@ -325,6 +444,9 @@ fn apply(ui: &MainWindow, c: &LauncherConfig) {
     );
     ui.set_selected_edition(c.selected_edition.clone().into());
     ui.set_game_directory(c.game_directory.clone().into());
+    ui.set_prepared_resources_directory(c.prepared_resources_directory.clone().into());
+    ui.set_server_address(c.selected_server.clone().unwrap_or_default().into());
+    ui.set_saved_servers(server_model(&c.saved_servers));
     ui.set_equipped_cosmetic(c.equipped_cosmetic.clone().into());
     ui.set_theme_index(c.theme_index);
     ui.set_background_index(c.background_index);
@@ -580,6 +702,8 @@ fn main() {
                 current.version = GAME_VERSION.to_string();
                 current.selected_edition = ui.get_selected_edition().to_string();
                 current.game_directory = ui.get_game_directory().to_string();
+                current.prepared_resources_directory =
+                    ui.get_prepared_resources_directory().to_string();
                 current.equipped_cosmetic = ui.get_equipped_cosmetic().to_string();
                 current.mod_keystrokes = ui.get_mod_keystrokes();
                 current.mod_cps = ui.get_mod_cps();
@@ -640,12 +764,91 @@ fn main() {
                 current.version = GAME_VERSION.to_string();
                 current.selected_edition = ui.get_selected_edition().to_string();
                 current.game_directory = ui.get_game_directory().to_string();
+                current.prepared_resources_directory =
+                    ui.get_prepared_resources_directory().to_string();
                 current.equipped_cosmetic = ui.get_equipped_cosmetic().to_string();
                 if let Err(error) = save_config(&current) {
                     ui.set_status_message(format!("Profile save failed: {error}").into());
                 } else {
                     ui.set_status_message(format!("Offline profile ready: {name}").into());
                 }
+            }
+        }
+    });
+
+    ui.on_add_server({
+        let weak = ui.as_weak();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                let address = ui.get_server_address().to_string().trim().to_owned();
+                if let Err(error) = validate_server_address(&address) {
+                    ui.set_status_message(error.into());
+                    return;
+                }
+                let mut current = match load_config() {
+                    Ok(config) => config,
+                    Err(error) => {
+                        ui.set_status_message(format!("Settings load failed: {error}").into());
+                        return;
+                    }
+                };
+                if current
+                    .saved_servers
+                    .iter()
+                    .any(|saved| saved.eq_ignore_ascii_case(&address))
+                {
+                    ui.set_status_message("That server is already saved.".into());
+                    return;
+                }
+                if current.saved_servers.len() >= 20 {
+                    ui.set_status_message("The server list is full (20 maximum).".into());
+                    return;
+                }
+                current.saved_servers.push(address.clone());
+                current.selected_server = Some(address.clone());
+                if let Err(error) = save_config(&current) {
+                    ui.set_status_message(format!("Server save failed: {error}").into());
+                    return;
+                }
+                ui.set_saved_servers(server_model(&current.saved_servers));
+                ui.set_status_message(format!("Saved server: {address}").into());
+            }
+        }
+    });
+
+    ui.on_remove_server({
+        let weak = ui.as_weak();
+        move |server| {
+            if let Some(ui) = weak.upgrade() {
+                let mut current = match load_config() {
+                    Ok(config) => config,
+                    Err(error) => {
+                        ui.set_status_message(format!("Settings load failed: {error}").into());
+                        return;
+                    }
+                };
+                let server = server.to_string();
+                let previous_len = current.saved_servers.len();
+                current
+                    .saved_servers
+                    .retain(|saved| !saved.eq_ignore_ascii_case(&server));
+                if current.saved_servers.len() == previous_len {
+                    ui.set_status_message("That saved server no longer exists.".into());
+                    return;
+                }
+                if current
+                    .selected_server
+                    .as_deref()
+                    .is_some_and(|selected| selected.eq_ignore_ascii_case(&server))
+                {
+                    current.selected_server = None;
+                }
+                if let Err(error) = save_config(&current) {
+                    ui.set_status_message(format!("Server removal failed: {error}").into());
+                    return;
+                }
+                ui.set_saved_servers(server_model(&current.saved_servers));
+                ui.set_status_message(format!("Removed server: {server}").into());
             }
         }
     });
@@ -690,6 +893,12 @@ fn main() {
                 current.version = GAME_VERSION.to_string();
                 current.selected_edition = ui.get_selected_edition().to_string();
                 current.game_directory = ui.get_game_directory().to_string();
+                current.prepared_resources_directory =
+                    ui.get_prepared_resources_directory().to_string();
+                current.selected_server = match ui.get_server_address().to_string().trim() {
+                    "" => None,
+                    address => Some(address.to_owned()),
+                };
                 current.equipped_cosmetic = ui.get_equipped_cosmetic().to_string();
                 current.mod_keystrokes = ui.get_mod_keystrokes();
                 current.mod_cps = ui.get_mod_cps();
@@ -737,6 +946,45 @@ mod tests {
         assert!(validate_offline_player_name("name with spaces").is_err());
         assert!(validate_offline_player_name("player-name").is_err());
         assert!(validate_offline_player_name("12345678901234567").is_err());
+    }
+
+    #[test]
+    fn server_addresses_accept_hosts_ports_and_bracketed_ipv6() {
+        for address in [
+            "play.example.net",
+            "play.example.net:25565",
+            "127.0.0.1:25565",
+            "[2001:db8::1]:25565",
+        ] {
+            assert!(validate_server_address(address).is_ok(), "{address}");
+        }
+        for address in [
+            "",
+            "bad host",
+            "-bad.example",
+            "play.example.net:0",
+            "play.example.net:65536",
+            "play.example.net:abc",
+            "2001:db8::1",
+            "[not-ipv6]:25565",
+        ] {
+            assert!(validate_server_address(address).is_err(), "{address}");
+        }
+    }
+
+    #[test]
+    fn prepared_resources_must_have_a_manifest_for_this_client_version() {
+        let directory = tempfile::tempdir().unwrap();
+        assert!(validate_prepared_resources(directory.path()).is_err());
+
+        let manifest = directory.path().join("horizon-resources.json");
+        fs::write(&manifest, r#"{"minecraft":"26.3"}"#).unwrap();
+        assert!(validate_prepared_resources(directory.path()).is_ok());
+
+        fs::write(&manifest, r#"{"minecraft":"26.4"}"#).unwrap();
+        assert!(validate_prepared_resources(directory.path())
+            .unwrap_err()
+            .contains("needs 26.3"));
     }
 
     #[test]

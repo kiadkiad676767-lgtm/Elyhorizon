@@ -211,6 +211,9 @@ export component MainWindow inherits Window {
     in-out property <string> player-name: "Player";
     in-out property <int> ram-gb: 4;
     in-out property <string> game-directory: "./king-client-game";
+    in-out property <string> prepared-resources-directory: "";
+    in-out property <string> server-address: "";
+    in-out property <[string]> saved-servers: [];
     in-out property <string> status-message: "Install the native client from Updates to play";
     in-out property <string> client-version: "";
     in-out property <string> update-status: "Check for the latest client release.";
@@ -248,6 +251,8 @@ export component MainWindow inherits Window {
     icon: @image-url("../assets/logo.png");
     callback save-settings();
     callback create-offline-profile();
+    callback add-server();
+    callback remove-server(string);
     callback launch-requested();
     callback check-updates();
     callback install-update();
@@ -353,9 +358,31 @@ export component MainWindow inherits Window {
                 }
 
                 if root.active-page == "servers": VerticalLayout {
-                    alignment: center; spacing: 12px;
-                    Text { text: "No saved servers"; color: #ffffff; font-size: 34px; font-weight: 900; horizontal-alignment: center; }
-                    Text { text: "Server saving isn't built yet."; color: #c2c9d2; font-size: 14px; horizontal-alignment: center; }
+                    padding: 26px; spacing: 12px;
+                    Text { text: "Multiplayer servers"; color: #eef0f2; font-size: 24px; font-weight: 750; }
+                    Text { text: "Save a server address, then press Join. Offline profiles can only join offline-mode servers."; color: #929ca8; font-size: 13px; }
+                    HorizontalLayout {
+                        height: 54px; spacing: 8px;
+                        SettingField { horizontal-stretch: 1; height: 54px; label: "Server address (host[:port])"; value <=> root.server-address; }
+                        PrimaryButton { width: 140px; label: "ADD SERVER"; clicked => { root.add-server(); } }
+                    }
+                    for server in root.saved-servers: HorizontalLayout {
+                        height: 48px; spacing: 8px;
+                        Rectangle {
+                            horizontal-stretch: 1; background: #10141ae0; border-width: 1px; border-color: #303741;
+                            Text { x: 12px; text: server; color: #e7e9ec; font-size: 14px; vertical-alignment: center; }
+                        }
+                        SecondaryButton {
+                            width: 120px; label: "JOIN";
+                            clicked => { root.server-address = server; root.launch-requested(); }
+                        }
+                        SecondaryButton { width: 120px; label: "REMOVE"; clicked => { root.remove-server(server); } }
+                    }
+                    if root.saved-servers.length == 0: Rectangle {
+                        vertical-stretch: 1; background: transparent;
+                        Text { text: "No saved servers yet"; color: #c2c9d2; font-size: 18px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle { vertical-stretch: 1; }
                 }
 
                 if root.active-page == "settings": VerticalLayout {
@@ -383,6 +410,14 @@ export component MainWindow inherits Window {
                         SettingField { horizontal-stretch: 1; label: "Player name"; value <=> root.player-name; }
                         SettingField { horizontal-stretch: 1; label: "Game folder"; value <=> root.game-directory; }
                         SettingField { horizontal-stretch: 1; label: "Java arguments"; value <=> root.jvm-args; }
+                    }
+                    SettingField {
+                        label: "Prepared Horizon resources folder";
+                        value <=> root.prepared-resources-directory;
+                    }
+                    Text {
+                        text: "Use a prepared folder containing horizon-resources.json for Minecraft 26.3. The launcher does not download or copy Minecraft files.";
+                        color: #929ca8; font-size: 12px;
                     }
                     HorizontalLayout {
                         alignment: start; spacing: 8px;
