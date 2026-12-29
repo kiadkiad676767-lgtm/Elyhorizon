@@ -12,10 +12,19 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: always
+
 jobs:
-  build:
+  # The launcher and the game are separate Cargo workspaces, so each builds on
+  # its own runner at the same time instead of one after the other.
+  launcher:
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
     env:
       RUSTFLAGS: -C target-feature=+crt-static
       HORIZON_ELY_CLIENT_ID: ${{ vars.HORIZON_ELY_CLIENT_ID }}
@@ -25,7 +34,82 @@ jobs:
       HORIZON_NO_AUDIO: '1'
     steps:
       - uses: actions/checkout@v4
-      - name: Version
+        with:
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: launcher -> target
+          shared-key: kng-build-windows-launcher
+          cache-bin: true
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Test setup executable detection
+        run: cargo test --manifest-path launcher/Cargo.toml --release --locked --lib setup_name_recognizes_kng_and_legacy_installers
+      - name: Build launcher
+        run: cargo build --manifest-path launcher/Cargo.toml --release --locked --bin horizon-launcher
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kng-launcher-exe
+          path: launcher/target/release/horizon-launcher.exe
+          if-no-files-found: error
+          retention-days: 1
+          # In-between build output only: skip zipping it, the download is faster.
+          compression-level: 0
+
+  client:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+      HORIZON_ELY_CLIENT_ID: ${{ vars.HORIZON_ELY_CLIENT_ID }}
+      HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
+      HORIZON_TELEMETRY_URL: 'off'
+      HORIZON_LAUNCHER_NO_SELF_UPDATE: '1'
+      HORIZON_NO_AUDIO: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: . -> target
+          shared-key: kng-build-windows-client
+          cache-bin: true
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Build client
+        run: cargo build --profile release --locked -p horizon-game --bin horizon-client
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kng-client-exe
+          path: target/release/horizon-client.exe
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  build:
+    needs: [launcher, client]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      HORIZON_ELY_CLIENT_ID: ${{ vars.HORIZON_ELY_CLIENT_ID }}
+      HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
+      HORIZON_TELEMETRY_URL: 'off'
+      HORIZON_LAUNCHER_NO_SELF_UPDATE: '1'
+      HORIZON_NO_AUDIO: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Version and isolated test homes
         id: version
         env:
           INPUT_VERSION: ${{ inputs.version }}
@@ -44,34 +128,29 @@ jobs:
             New-Item -ItemType Directory -Path $dir -Force | Out-Null
             "$key=$dir" >> $env:GITHUB_ENV
           }
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - uses: actions/download-artifact@v4
         with:
-          workspaces: |
-            . -> target
-            launcher -> target
-          cache-bin: true
-          cache-all-crates: true
-          cache-on-failure: true
-      - name: Test setup executable detection
-        run: cargo test --manifest-path launcher/Cargo.toml --release --locked --lib setup_name_recognizes_kng_and_legacy_installers
-      - name: Build launcher
-        run: cargo build --manifest-path launcher/Cargo.toml --release --locked --bin horizon-launcher
-      - name: Build client
-        run: cargo build --profile release --locked -p horizon-game --bin horizon-client
+          name: kng-launcher-exe
+          path: built/launcher
+      - uses: actions/download-artifact@v4
+        with:
+          name: kng-client-exe
+          path: built/client
       - name: Package
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           $folder = 'dist/KNG-Client'
           New-Item -ItemType Directory -Path $folder -Force | Out-Null
-          Copy-Item launcher/target/release/horizon-launcher.exe $folder
-          Copy-Item launcher/target/release/horizon-launcher.exe "$folder/KNG-Client-setup.exe"
-          Copy-Item "target/release/horizon-client.exe" $folder
+          Copy-Item built/launcher/horizon-launcher.exe $folder
+          Copy-Item built/launcher/horizon-launcher.exe "$folder/KNG-Client-setup.exe"
+          Copy-Item built/client/horizon-client.exe $folder
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, docs/elyby-account.md $folder
           Copy-Item packaging/windows/elyhorizon-readme.txt "$folder/README.txt"
           $archive = "KNG-Client-$env:VERSION-windows-x64.zip"
-          Compress-Archive -Path $folder -DestinationPath "dist/$archive"
+          # tar.exe (bsdtar) makes the same ZIP much faster than Compress-Archive.
+          tar -a -c -f (Join-Path (Resolve-Path dist) $archive) -C (Resolve-Path dist) 'KNG-Client'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build installer
         env:
           VERSION: ${{ steps.version.outputs.version }}
