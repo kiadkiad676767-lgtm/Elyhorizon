@@ -1,4 +1,4 @@
-//! How the launcher reaches Horizon's signed lists and the files they pin (docs/security.md,
+//! How the launcher reaches King Client's signed lists and the files they pin (docs/security.md,
 //! "Signed lists"): its record folder, the bases lists are asked from, bounded https fetches, and
 //! downloads that try each base until the pinned bytes arrive.
 use crate::backend;
@@ -286,7 +286,7 @@ pub fn stale_notice(issued_at: Option<&str>, now: u64) -> Option<String> {
     let days = age / 86_400;
     (age > STALE_DAYS * 86_400).then(|| {
         crate::i18n::trf(
-            "Horizon's update list is {days} days old.",
+            "King Client's update list is {days} days old.",
             &[("days", &days.to_string())],
         )
     })
@@ -395,7 +395,7 @@ pub fn download(
     match fetch(bases, tag, pin, to, progress, stop)? {
         Got::Saved => Ok(()),
         Got::Nowhere => Err(format!(
-            "{tag}/{} is on none of Horizon's download hosts.",
+            "{tag}/{} is on none of King Client's download hosts.",
             pin.0
         )),
     }

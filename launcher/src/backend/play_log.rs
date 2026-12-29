@@ -20,7 +20,7 @@ pub fn prepare_command(cmd: Command) -> Result<(Command, RuntimeGuard), String> 
             lock_step.done();
             leases
         }
-        // Leases keep cleanup away from what a running game uses, and only Horizon's own game
+        // Leases keep cleanup away from what a running game uses, and only King Client's own game
         // runs from what the launcher cleans up: Java Edition starts without them (#18018).
         // A busy tree is a cleanup that ends soon, and its message says to wait for it.
         Err(error)

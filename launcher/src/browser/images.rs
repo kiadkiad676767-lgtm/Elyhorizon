@@ -21,7 +21,7 @@ const HOSTS: [&str; 6] = [
     "https://files.minecraftforge.net/static/images/",
     "https://media.forgecdn.net/",
     "https://edge.forgecdn.net/",
-    // Horizon's registry's icons on its GitHub Pages.
+    // King Client's registry's icons on its GitHub Pages.
     "https://horizon-rust.github.io/horizon-mods/",
 ];
 /// The most an image may weigh before decoding.

@@ -1,4 +1,4 @@
-; Elyhorizon distribution installer. Compile only the explicitly staged programs.
+; King Client distribution installer. Compile only the explicitly staged programs.
 #ifndef AppVersion
   #define AppVersion "0.2.0"
 #endif
@@ -9,7 +9,7 @@
   #define InstallerAppId "{{7DA81F8A-49B8-46B2-A651-2DEB33B761D2}"
 #endif
 #ifndef PayloadDir
-  #error PayloadDir must name the staged Elyhorizon folder
+  #error PayloadDir must name the staged King Client folder
 #endif
 #ifndef BuildOutputDir
   #error BuildOutputDir must name the installer output folder
@@ -17,20 +17,20 @@
 
 [Setup]
 AppId={#InstallerAppId}
-AppName=Elyhorizon
+AppName=King Client
 AppVersion={#AppVersion}
-AppPublisher=Elyhorizon
-AppPublisherURL=https://github.com/kkerneldev/Elyhorizon
-AppSupportURL=https://github.com/kkerneldev/Elyhorizon/issues
-AppUpdatesURL=https://github.com/kkerneldev/Elyhorizon/releases
-DefaultDirName={localappdata}\Programs\Elyhorizon
-DefaultGroupName=Elyhorizon
+AppPublisher=King Client
+AppPublisherURL=https://github.com/kiadkiad676767-lgtm/Elyhorizon
+AppSupportURL=https://github.com/kiadkiad676767-lgtm/Elyhorizon/issues
+AppUpdatesURL=https://github.com/kiadkiad676767-lgtm/Elyhorizon/releases
+DefaultDirName={localappdata}\Programs\King Client
+DefaultGroupName=King Client
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#BuildOutputDir}
-OutputBaseFilename=Elyhorizon-{#AppVersion}-windows-x64-setup
+OutputBaseFilename=King-Client-{#AppVersion}-windows-x64-setup
 SetupIconFile=..\icons\horizon.ico
 UninstallDisplayIcon={app}\horizon-launcher.exe
 VersionInfoVersion={#NumericVersion}
@@ -57,8 +57,8 @@ Source: "{#PayloadDir}\elyby-account.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\README.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Elyhorizon"; Filename: "{app}\horizon-launcher.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\Elyhorizon"; Filename: "{app}\horizon-launcher.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\King Client"; Filename: "{app}\horizon-launcher.exe"; WorkingDir: "{app}"
+Name: "{autodesktop}\King Client"; Filename: "{app}\horizon-launcher.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\horizon-launcher.exe"; Description: "{cm:LaunchProgram,Elyhorizon}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\horizon-launcher.exe"; Description: "{cm:LaunchProgram,King Client}"; Flags: nowait postinstall skipifsilent

@@ -1,5 +1,5 @@
 //! Linux: the launcher puts itself in the applications menu. It writes
-//! `applications/horizon-launcher.desktop` (pointing at wherever the binary is now) and Horizon's
+//! `applications/horizon-launcher.desktop` (pointing at wherever the binary is now) and King Client's
 //! icon into the `hicolor` theme, under `$XDG_DATA_HOME` (`~/.local/share` by default), so no root
 //! is needed; `horizon.desktop` (hidden from menus) gives the game's window its icon on Wayland.
 //! A release build writes it when it starts only if there is no entry yet or the one there starts
@@ -101,7 +101,7 @@ pub fn launcher_entry(exe: &Path) -> String {
          Type=Application\n\
          Name=Horizon\n\
          GenericName=Game launcher\n\
-         Comment=Install, prepare and play Horizon, Minecraft: Java Edition {minecraft} rewritten in Rust\n\
+         Comment=Install, prepare and play King Client, Minecraft: Java Edition {minecraft} rewritten in Rust\n\
          Exec={}\n\
          TryExec={}\n\
          Icon=horizon\n\
@@ -237,7 +237,7 @@ fn has_broken_percent_exec(entry: &str) -> bool {
             }
         }
     }
-    name == Some("Horizon")
+    name == Some("King Client")
         && exec.is_some_and(|e| {
             !e.starts_with(PERCENT_EXEC_PREFIX)
                 && unquote_exec_first_word(e).is_some_and(|argv0| argv0.contains('%'))
@@ -330,7 +330,7 @@ mod tests {
             Some("/home/u/Downloads/Horizon%20Launcher.AppImage")
         );
 
-        // An old Horizon entry with a valid TryExec but broken % Exec is flagged for repair,
+        // An old King Client entry with a valid TryExec but broken % Exec is flagged for repair,
         // whereas a custom third-party entry is left alone.
         let data = std::env::temp_dir().join(format!(
             "horizon-desktop-percent-repair-{}",
