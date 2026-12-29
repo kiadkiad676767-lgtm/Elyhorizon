@@ -10,7 +10,8 @@ environment, or a personal access token. The release job uses GitHub's automatic
 1. Push the workflow and source changes to your repository's default branch.
 2. Open **Actions → Elyhorizon release → Run workflow**.
 3. Choose the branch and enter a new version, for example `0.2.1`.
-4. Leave **publish** enabled to create a release, or disable it to build only.
+4. Choose **windows** for a Windows-only release (the default), or **all** to build Windows, Linux and macOS.
+5. Leave **publish** enabled to create a release, or disable it to build only.
 
 Alternatively, push a tag such as `elyhorizon-v0.2.1`. That automatically builds
 and publishes that commit. Versions containing a suffix, such as `0.2.1-beta.1`,
