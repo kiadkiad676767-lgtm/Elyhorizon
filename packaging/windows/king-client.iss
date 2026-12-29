@@ -1,4 +1,4 @@
-; KNG Client distribution installer. Compile only the explicitly staged programs.
+; King Client launcher installer. Compile only the explicitly staged files.
 #ifndef AppVersion
   #define AppVersion "0.2.0"
 #endif
@@ -17,22 +17,22 @@
 
 [Setup]
 AppId={#InstallerAppId}
-AppName=KNG Client
+AppName=King Client Launcher
 AppVersion={#AppVersion}
-AppPublisher=KNG Client
+AppPublisher=King Client
 AppPublisherURL=https://github.com/kiadkiad676767-lgtm/Elyhorizon
 AppSupportURL=https://github.com/kiadkiad676767-lgtm/Elyhorizon/issues
 AppUpdatesURL=https://github.com/kiadkiad676767-lgtm/Elyhorizon/releases
-DefaultDirName={localappdata}\Programs\KNG Client
-DefaultGroupName=KNG Client
+DefaultDirName={localappdata}\Programs\King Client
+DefaultGroupName=King Client
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#BuildOutputDir}
-OutputBaseFilename=KNG-Client-{#AppVersion}-windows-x64-setup
-SetupIconFile=..\icons\horizon.ico
-UninstallDisplayIcon={app}\horizon-launcher.exe
+OutputBaseFilename=King-Client-Launcher-{#AppVersion}-windows-x64-setup
+SetupIconFile=..\..\kng-launcher\assets\king-client.ico
+UninstallDisplayIcon={app}\king-client-launcher.exe
 VersionInfoVersion={#NumericVersion}
 Compression=lzma2
 SolidCompression=yes
@@ -48,17 +48,19 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
+[InstallDelete]
+Type: files; Name: "{app}\horizon-launcher.exe"
+Type: files; Name: "{app}\horizon-client.exe"
+
 [Files]
-Source: "{#PayloadDir}\horizon-launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#PayloadDir}\horizon-client.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\king-client-launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#PayloadDir}\elyby-account.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\README.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\KNG Client"; Filename: "{app}\horizon-launcher.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\KNG Client"; Filename: "{app}\horizon-launcher.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\King Client"; Filename: "{app}\king-client-launcher.exe"; WorkingDir: "{app}"
+Name: "{autodesktop}\King Client"; Filename: "{app}\king-client-launcher.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\horizon-launcher.exe"; Description: "{cm:LaunchProgram,KNG Client}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\king-client-launcher.exe"; Description: "{cm:LaunchProgram,King Client Launcher}"; Flags: nowait postinstall skipifsilent

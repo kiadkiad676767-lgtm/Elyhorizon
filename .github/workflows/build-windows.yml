@@ -1,13 +1,21 @@
-name: Build Windows
+name: Build King Client launcher
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-windows.yml'
+      - 'kng-launcher/**'
+      - 'packaging/windows/king-client.iss'
+      - 'packaging/windows/king-client-readme.txt'
+      - 'docs/media/king-client/king-client-launcher-*.png'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Three-part version, for example 0.2.1'
+        description: 'Three-part launcher version, for example 0.1.0'
         required: true
         type: string
-        default: '0.2.1'
+        default: '0.1.0'
 
 permissions:
   contents: read
@@ -17,184 +25,96 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # The launcher and the game are separate Cargo workspaces, so each builds on
-  # its own runner at the same time instead of one after the other.
-  launcher:
+  installer:
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:
       run:
         shell: pwsh
-    env:
-      RUSTFLAGS: -C target-feature=+crt-static
-      HORIZON_ELY_CLIENT_ID: ${{ vars.HORIZON_ELY_CLIENT_ID }}
-      HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
-      HORIZON_TELEMETRY_URL: 'off'
-      HORIZON_LAUNCHER_NO_SELF_UPDATE: '1'
-      HORIZON_NO_AUDIO: '1'
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          workspaces: launcher -> target
-          shared-key: kng-build-windows-launcher
-          cache-bin: true
-          cache-all-crates: true
-          cache-on-failure: true
-      - name: Test setup executable detection
-        run: cargo test --manifest-path launcher/Cargo.toml --release --locked --lib setup_name_recognizes_kng_and_legacy_installers
-      - name: Build launcher
-        run: cargo build --manifest-path launcher/Cargo.toml --release --locked --bin horizon-launcher
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kng-launcher-exe
-          path: launcher/target/release/horizon-launcher.exe
-          if-no-files-found: error
-          retention-days: 1
-          # In-between build output only: skip zipping it, the download is faster.
-          compression-level: 0
-
-  client:
-    runs-on: windows-latest
-    timeout-minutes: 120
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      RUSTFLAGS: -C target-feature=+crt-static
-      HORIZON_ELY_CLIENT_ID: ${{ vars.HORIZON_ELY_CLIENT_ID }}
-      HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
-      HORIZON_TELEMETRY_URL: 'off'
-      HORIZON_LAUNCHER_NO_SELF_UPDATE: '1'
-      HORIZON_NO_AUDIO: '1'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          workspaces: . -> target
-          shared-key: kng-build-windows-client
-          cache-bin: true
-          cache-all-crates: true
-          cache-on-failure: true
-      - name: Build client
-        run: cargo build --profile release --locked -p horizon-game --bin horizon-client
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kng-client-exe
-          path: target/release/horizon-client.exe
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
-
-  build:
-    needs: [launcher, client]
-    runs-on: windows-latest
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      HORIZON_ELY_CLIENT_ID: ${{ vars.HORIZON_ELY_CLIENT_ID }}
-      HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
-      HORIZON_TELEMETRY_URL: 'off'
-      HORIZON_LAUNCHER_NO_SELF_UPDATE: '1'
-      HORIZON_NO_AUDIO: '1'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-      - name: Version and isolated test homes
+      - name: Validate version
         id: version
         env:
-          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_VERSION: ${{ inputs.version || '0.1.0' }}
         run: |
           $version = $env:INPUT_VERSION
           if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$') {
-            throw "Invalid version '$version'. Enter three numeric parts, such as 0.2.1 (optionally followed by a prerelease suffix)."
+            throw "Invalid version '$version'. Enter three numeric parts, such as 0.1.0 (optionally followed by a prerelease suffix)."
           }
           "version=$version" >> $env:GITHUB_OUTPUT
-          "HORIZON_LAUNCHER_VERSION=$version" >> $env:GITHUB_ENV
-          "HORIZON_LAUNCHER_TAG=kng-client-v$version" >> $env:GITHUB_ENV
-          "HORIZON_VERSION=$version" >> $env:GITHUB_ENV
-          $scratch = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
-          foreach ($key in @('HORIZON_HOME','HORIZON_LAUNCHER_HOME','XDG_DATA_HOME','XDG_CONFIG_HOME','HORIZON_LAUNCHER_TRASH','HORIZON_LAUNCHER_CLIPBOARD','HORIZON_LAUNCHER_DESKTOP')) {
-            $dir = Join-Path $scratch $key
-            New-Item -ItemType Directory -Path $dir -Force | Out-Null
-            "$key=$dir" >> $env:GITHUB_ENV
-          }
-      - uses: actions/download-artifact@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          name: kng-launcher-exe
-          path: built/launcher
-      - uses: actions/download-artifact@v4
-        with:
-          name: kng-client-exe
-          path: built/client
-      - name: Package
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
+          workspaces: kng-launcher -> target
+          shared-key: king-client-launcher-windows
+          cache-bin: true
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Test launcher settings
+        run: cargo test --manifest-path kng-launcher/Cargo.toml --release --locked
+      - name: Build launcher
+        run: cargo build --manifest-path kng-launcher/Cargo.toml --release --locked --bin king-client-launcher
+      - name: Stage launcher-only payload
         run: |
-          $folder = 'dist/KNG-Client'
+          $folder = 'dist/King-Client'
           New-Item -ItemType Directory -Path $folder -Force | Out-Null
-          Copy-Item built/launcher/horizon-launcher.exe $folder
-          Copy-Item built/launcher/horizon-launcher.exe "$folder/KNG-Client-setup.exe"
-          Copy-Item built/client/horizon-client.exe $folder
-          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, docs/elyby-account.md $folder
-          Copy-Item packaging/windows/elyhorizon-readme.txt "$folder/README.txt"
-          $archive = "KNG-Client-$env:VERSION-windows-x64.zip"
-          # tar.exe (bsdtar) makes the same ZIP much faster than Compress-Archive.
-          tar -a -c -f (Join-Path (Resolve-Path dist) $archive) -C (Resolve-Path dist) 'KNG-Client'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item kng-launcher/target/release/king-client-launcher.exe $folder
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md $folder
+          Copy-Item packaging/windows/king-client-readme.txt "$folder/README.txt"
       - name: Build installer
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
           if (!(Test-Path $compiler)) { throw 'Inno Setup 6 compiler is missing' }
-          $payload = (Resolve-Path dist/KNG-Client).Path
+          $payload = (Resolve-Path dist/King-Client).Path
           $output = (Resolve-Path dist).Path
           $numeric = ($env:VERSION -split '-')[0] + '.0'
-          & $compiler "/DAppVersion=$env:VERSION" "/DNumericVersion=$numeric" "/DPayloadDir=$payload" "/DBuildOutputDir=$output" packaging/windows/elyhorizon.iss
+          & $compiler "/DAppVersion=$env:VERSION" "/DNumericVersion=$numeric" "/DPayloadDir=$payload" "/DBuildOutputDir=$output" packaging/windows/king-client.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify installer install and uninstall
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          $installed = Join-Path $env:RUNNER_TEMP ('kng-client-install-' + [guid]::NewGuid().ToString('N'))
-          $setup = (Resolve-Path "dist/KNG-Client-$env:VERSION-windows-x64-setup.exe").Path
+          $installed = Join-Path $env:RUNNER_TEMP ('king-client-install-' + [guid]::NewGuid().ToString('N'))
+          $setup = (Resolve-Path "dist/King-Client-Launcher-$env:VERSION-windows-x64-setup.exe").Path
           $process = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', '/TASKS=', "/DIR=`"$installed`"") -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Installer failed: $($process.ExitCode)" }
-          foreach ($name in @('horizon-launcher.exe', 'horizon-client.exe')) {
-            $expected = (Get-FileHash "dist/KNG-Client/$name" -Algorithm SHA256).Hash
-            if ((Get-FileHash (Join-Path $installed $name) -Algorithm SHA256).Hash -ne $expected) {
-              throw "Installer did not install the matching $name"
+          $name = 'king-client-launcher.exe'
+          $expected = (Get-FileHash "dist/King-Client/$name" -Algorithm SHA256).Hash
+          if ((Get-FileHash (Join-Path $installed $name) -Algorithm SHA256).Hash -ne $expected) {
+            throw 'Installer did not install the matching King Client launcher'
+          }
+          foreach ($legacyName in @('horizon-launcher.exe', 'horizon-client.exe')) {
+            if (Test-Path (Join-Path $installed $legacyName)) {
+              throw "Installer unexpectedly included $legacyName"
             }
           }
           $uninstaller = Join-Path $installed 'unins000.exe'
           if (!(Test-Path $uninstaller)) { throw 'Installer did not create its uninstaller' }
           $process = Start-Process -FilePath $uninstaller -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Uninstaller failed: $($process.ExitCode)" }
-          foreach ($name in @('horizon-launcher.exe', 'horizon-client.exe')) {
-            if (Test-Path (Join-Path $installed $name)) { throw "Uninstaller left $name behind" }
-          }
-      - name: Report account configuration
+          if (Test-Path (Join-Path $installed $name)) { throw 'Uninstaller left the launcher behind' }
+      - name: Stage launcher screenshots
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:HORIZON_MSA_CLIENT_ID)) {
-            Add-Content $env:GITHUB_STEP_SUMMARY 'Microsoft account sign-in is unavailable in this build: HORIZON_MSA_CLIENT_ID is not configured.'
+          $screenshots = @(
+            'docs/media/king-client/king-client-launcher-play.png',
+            'docs/media/king-client/king-client-launcher-settings.png'
+          )
+          foreach ($screenshot in $screenshots) {
+            if (!(Test-Path $screenshot)) { throw "Missing screenshot: $screenshot" }
+            Copy-Item $screenshot 'dist/King-Client'
           }
-          if ([string]::IsNullOrWhiteSpace($env:HORIZON_ELY_CLIENT_ID)) {
-            Add-Content $env:GITHUB_STEP_SUMMARY 'Ely.by sign-in is unavailable in this build: HORIZON_ELY_CLIENT_ID is not configured.'
-          }
-      - name: Upload installer
+      - name: Upload launcher installer
         uses: actions/upload-artifact@v4
         with:
-          name: KNG-Client-installer
-          path: dist/KNG-Client-${{ steps.version.outputs.version }}-windows-x64-setup.exe
+          name: King-Client-launcher-installer
+          path: |
+            dist/King-Client-Launcher-${{ steps.version.outputs.version }}-windows-x64-setup.exe
+            dist/King-Client/king-client-launcher-play.png
+            dist/King-Client/king-client-launcher-settings.png
           if-no-files-found: error
           retention-days: 14
