@@ -19,7 +19,7 @@ fn main() {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(size(px(860.0), px(560.0))),
                     titlebar: Some(TitlebarOptions {
-                        title: Some("King Client".into()),
+                        title: Some(i18n::tr(i18n::Key::Brand).into()),
                         appears_transparent: false,
                         traffic_light_position: None,
                     }),
