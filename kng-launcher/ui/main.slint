@@ -261,6 +261,7 @@ export component MainWindow inherits Window {
     callback install-update();
     callback equip-cosmetic(string);
     callback browse-minecraft-directory();
+    callback detect-minecraft-directory();
     callback browse-resources-directory();
     callback prepare-resources();
 
@@ -424,6 +425,7 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         spacing: 8px;
                         SettingField { horizontal-stretch: 1; label: "Minecraft Java game folder (source)"; value <=> root.minecraft-source-directory; }
+                        SecondaryButton { width: 100px; label: "DETECT"; clicked => { root.detect-minecraft-directory(); } }
                         SecondaryButton { width: 120px; label: "BROWSE…"; clicked => { root.browse-minecraft-directory(); } }
                     }
                     HorizontalLayout {
