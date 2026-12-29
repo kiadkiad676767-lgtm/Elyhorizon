@@ -165,6 +165,24 @@ fn minecraft_folder_candidates() -> Vec<PathBuf> {
     if let Some(dir) = std::env::var_os("HORIZON_MINECRAFT_DIR").filter(|d| !d.is_empty()) {
         folders.push(PathBuf::from(dir));
     }
+    // Files the Horizon (Elyhorizon) launcher downloaded into its data folder.
+    if let Some(home) = std::env::var_os("HORIZON_LAUNCHER_HOME").filter(|d| !d.is_empty()) {
+        folders.push(PathBuf::from(home).join("minecraft"));
+    }
+    let data_dir = if cfg!(target_os = "macos") {
+        Some(user_home().join("Library/Application Support"))
+    } else if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else {
+        Some(
+            std::env::var_os("XDG_DATA_HOME")
+                .filter(|d| !d.is_empty())
+                .map_or_else(|| user_home().join(".local/share"), PathBuf::from),
+        )
+    };
+    if let Some(data_dir) = data_dir {
+        folders.push(data_dir.join("horizon-launcher/minecraft"));
+    }
     if cfg!(target_os = "macos") {
         folders.push(user_home().join("Library/Application Support/minecraft"));
     } else if cfg!(windows) {
