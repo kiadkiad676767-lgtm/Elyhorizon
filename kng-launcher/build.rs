@@ -1,10 +1,9 @@
 fn main() {
-    println!("cargo:rerun-if-changed=assets/king-client.ico");
-
-    #[cfg(windows)]
-    {
-        let mut resource = winresource::WindowsResource::new();
-        resource.set_icon("assets/king-client.ico");
-        resource.compile().expect("embed King Client icon");
+    slint_build::compile("ui/main.slint").expect("failed to compile KING CLIENT Slint UI");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon("assets/logo.ico")
+            .set("ProductName", "King Client");
+        res.compile().expect("failed to embed icon");
     }
 }

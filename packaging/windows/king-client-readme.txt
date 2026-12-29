@@ -1,13 +1,13 @@
 King Client Launcher
 
-This installer currently installs the launcher only. It does not install a game client.
+The Updates button checks the King Client releases in:
+https://github.com/kiadkiad676767-lgtm/Elyhorizon
 
-To open an existing client, choose its executable on Play or Settings, then select Launch Client.
-The optional game directory is used as the launched process's working directory.
-Launcher appearance, preferred memory allocation, and PvP HUD preferences are stored locally in
-your operating system's configuration folder.
+The launcher downloads the native client package for your Windows platform, checks the package
+against the release's SHA256SUMS file, and installs it into your user data folder. Click Play after
+the client is installed. The game folder and offline player name are configurable in the launcher.
 
-The selected executable does not yet read the saved memory or HUD preferences. Client installation,
-updates, account sign-in, profiles, server management, and in-game mod integration are not implemented
-in this launcher build. No account authentication is provided; offline profiles cannot authenticate
-to online-mode servers.
+Offline profiles work only with offline-mode servers. Microsoft authentication, Java Edition
+launching, automatic Minecraft resource preparation, saved servers, and in-game application of
+launcher HUD/cosmetic preferences are not integrated yet. Memory and several display preferences
+are saved but are not currently passed to the native game runtime.

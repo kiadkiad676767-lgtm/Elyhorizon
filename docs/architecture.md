@@ -90,7 +90,7 @@ buttons) are part of the same kit: [ui-kit.md](ui-kit.md) says how to ask for on
 
 ## Crates
 
-Game workspace (root `Cargo.toml`); `launcher/` and `crates/horizon-telemetry-server` are separate workspaces.
+Game workspace (root `Cargo.toml`); `launcher/`, `kng-launcher/`, and `crates/horizon-telemetry-server` are separate workspaces.
 
 | Crate | Owns |
 |---|---|
@@ -128,6 +128,7 @@ Game workspace (root `Cargo.toml`); `launcher/` and `crates/horizon-telemetry-se
 | `horizon-hooks`, `horizon-game`, `horizon-official`, `horizon-heartbeat` | The layer seam: the engine's hooks for crates above it, the game an executable starts, the official executable (shipped as `horizon-client`) that registers Horizon's in-game parts, the first of them ([layers.md](layers.md#how-a-horizon-crate-plugs-in)) |
 | `horizon-dualsense`, `horizon-threads`, `horizon-release-sign`, `horizon-bots`, `xtask` | DualSense and Xbox One output, thread priorities, signed release checksums, load-test bots, repo tasks |
 | `launcher/` | GPUI launcher: `main.rs` (UI), `backend.rs` (installs, updates), `cli.rs`, `mcp.rs`, `*_page.rs` |
+| `kng-launcher/` | Standalone King Client launcher using the uploaded native Slint UI; checks this repository's `kng-client-v*` releases, verifies `SHA256SUMS`, installs and launches the platform client executable. Minecraft resource preparation and Microsoft account sign-in are not connected yet. |
 
 Other top-level folders: `tools/` (harnesses and dev scripts), `tests/` (Python unit tests: `python3 -m unittest discover -s tests`), `mods/horizon/src/test/java/dev/horizonlab/parity/` (Java oracles), `docs/`, `.github/workflows/`. The website (playhorizon.dev) is the private `horizon-rust/horizon-site`: its build reads `README.md`, `launcher/links.json`, `docs/api/`, `roadmap/roadmap.json` and `crates/horizon-theme/tokens.css` from main.
 

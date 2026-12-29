@@ -1,34 +1,614 @@
-mod app;
-mod assets;
-mod i18n;
-mod preferences;
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+slint::include_modules!();
 
-use gpui::{
-    App as GpuiApp, AppContext, Bounds, TaskExt, TitlebarOptions, WindowBounds, WindowOptions, px,
-    size,
+mod updates;
+
+use directories::ProjectDirs;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{self, Command},
 };
 
-fn main() {
-    let initial_preferences = preferences::Preferences::load();
-    gpui_platform::application()
-        .with_assets(assets::Assets)
-        .run(move |cx: &mut GpuiApp| {
-            let bounds = Bounds::centered(None, size(px(1120.0), px(720.0)), cx);
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(860.0), px(560.0))),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some(i18n::tr(i18n::Key::Brand).into()),
-                        appears_transparent: false,
-                        traffic_light_position: None,
-                    }),
-                    app_id: Some("king-client-launcher".into()),
-                    ..Default::default()
-                },
-                move |_, cx| cx.new(|_| app::Launcher::new(initial_preferences)),
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+struct LauncherConfig {
+    player_name: String,
+    ram_gb: i32,
+    version: String,
+    installed_client: Option<PathBuf>,
+    installed_client_version: Option<String>,
+    selected_edition: String,
+    game_directory: String,
+    equipped_cosmetic: String,
+    mod_keystrokes: bool,
+    mod_cps: bool,
+    mod_armor: bool,
+    mod_potions: bool,
+    mod_crosshair: bool,
+    mod_fps: bool,
+    theme_index: i32,
+    background_index: i32,
+    dim_index: i32,
+    start_index: i32,
+    resolution_index: i32,
+    fullscreen: bool,
+    close_on_launch: bool,
+    jvm_args: String,
+    offline_profiles: Vec<String>,
+}
+
+impl Default for LauncherConfig {
+    fn default() -> Self {
+        Self {
+            player_name: "Player".to_string(),
+            ram_gb: 4,
+            version: "26.3".to_string(),
+            installed_client: None,
+            installed_client_version: None,
+            selected_edition: "Native Client".to_string(),
+            game_directory: default_game_directory(),
+            equipped_cosmetic: "Royal Cape".to_string(),
+            mod_keystrokes: true,
+            mod_cps: true,
+            mod_armor: true,
+            mod_potions: false,
+            mod_crosshair: false,
+            mod_fps: true,
+            theme_index: 0,
+            background_index: 0,
+            dim_index: 1,
+            start_index: 0,
+            resolution_index: 0,
+            fullscreen: false,
+            close_on_launch: false,
+            jvm_args: String::new(),
+            offline_profiles: vec!["Player".to_string()],
+        }
+    }
+}
+
+fn default_game_directory() -> String {
+    if let Some(proj) = ProjectDirs::from("com", "KingClient", "KingClient") {
+        proj.data_dir().join("game").to_string_lossy().to_string()
+    } else {
+        "./king-client-game".to_string()
+    }
+}
+
+fn config_path() -> PathBuf {
+    if let Some(proj) = ProjectDirs::from("com", "KingClient", "KingClient") {
+        proj.config_dir().join("launcher.json")
+    } else {
+        PathBuf::from("launcher.json")
+    }
+}
+
+fn load_config() -> Result<LauncherConfig, String> {
+    load_config_from(&config_path())
+}
+
+fn load_config_from(path: &Path) -> Result<LauncherConfig, String> {
+    match fs::read_to_string(path) {
+        Ok(contents) => serde_json::from_str(&contents)
+            .map_err(|error| format!("Could not parse {}: {error}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(LauncherConfig::default()),
+        Err(error) => Err(format!("Could not read {}: {error}", path.display())),
+    }
+}
+
+fn save_config(config: &LauncherConfig) -> Result<(), String> {
+    let path = config_path();
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Could not resolve the configuration directory".to_string())?;
+    fs::create_dir_all(parent).map_err(|e| format!("Could not create config directory: {e}"))?;
+    let json = serde_json::to_string_pretty(config)
+        .map_err(|e| format!("Could not serialize settings: {e}"))?;
+    fs::write(path, json).map_err(|e| format!("Could not save settings: {e}"))
+}
+
+trait LaunchBackend {
+    fn launch(&self, config: &LauncherConfig) -> Result<(), String>;
+}
+
+struct NativeClientBackend;
+
+fn validate_offline_player_name(player_name: &str) -> Result<(), String> {
+    if player_name.is_empty()
+        || player_name.len() > 16
+        || !player_name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return Err(
+            "Offline player names must be 1–16 letters, numbers, or underscores.".to_owned(),
+        );
+    }
+    Ok(())
+}
+
+impl LaunchBackend for NativeClientBackend {
+    fn launch(&self, config: &LauncherConfig) -> Result<(), String> {
+        if config.selected_edition != "Native Client" {
+            return Err(
+                "The uploaded launcher supports the native client; Java Edition launching is not integrated."
+                    .to_owned(),
+            );
+        }
+        let executable = config
+            .installed_client
+            .as_ref()
+            .ok_or_else(|| "Install the native client from Updates before launching.".to_owned())?;
+        if !executable.is_file() {
+            return Err(format!(
+                "The installed client executable is missing: {}",
+                executable.display()
+            ));
+        }
+        let game_directory = PathBuf::from(&config.game_directory);
+        fs::create_dir_all(&game_directory).map_err(|error| {
+            format!(
+                "Could not create game folder {}: {error}",
+                game_directory.display()
             )
-            .detach_and_log_err(cx);
-            cx.activate(true);
-        });
+        })?;
+        if !game_directory.is_dir() {
+            return Err(format!(
+                "The selected game folder is not a directory: {}",
+                game_directory.display()
+            ));
+        }
+        let player_name = config.player_name.trim();
+        validate_offline_player_name(player_name)?;
+        let mut command = Command::new(executable);
+        command
+            .arg("--game-dir")
+            .arg(&game_directory)
+            .arg("--name")
+            .arg(player_name)
+            .current_dir(&game_directory);
+        if config.fullscreen {
+            command.arg("--fullscreen");
+        }
+        command
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("Could not start the native client: {error}"))
+    }
+}
+
+const GAME_VERSION: &str = "26.3";
+
+fn set_accent(ui: &MainWindow, index: i32) {
+    let (r, g, b) = [
+        (249, 193, 43),
+        (52, 211, 121),
+        (77, 208, 225),
+        (244, 91, 79),
+        (179, 136, 255),
+    ][index.clamp(0, 4) as usize];
+    ui.global::<Theme>()
+        .set_accent(slint::Color::from_rgb_u8(r, g, b));
+}
+
+fn apply(ui: &MainWindow, c: &LauncherConfig) {
+    ui.set_player_name(c.player_name.clone().into());
+    ui.set_ram_gb(c.ram_gb.clamp(2, 32));
+    ui.set_client_version(
+        c.installed_client_version
+            .clone()
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_selected_edition(c.selected_edition.clone().into());
+    ui.set_game_directory(c.game_directory.clone().into());
+    ui.set_equipped_cosmetic(c.equipped_cosmetic.clone().into());
+    ui.set_theme_index(c.theme_index);
+    ui.set_background_index(c.background_index);
+    ui.set_dim_index(c.dim_index);
+    ui.set_start_index(c.start_index);
+    ui.set_resolution_index(c.resolution_index);
+    ui.set_fullscreen(c.fullscreen);
+    ui.set_close_on_launch(c.close_on_launch);
+    ui.set_jvm_args(c.jvm_args.clone().into());
+    ui.set_mod_keystrokes(c.mod_keystrokes);
+    ui.set_mod_cps(c.mod_cps);
+    ui.set_mod_armor(c.mod_armor);
+    ui.set_mod_potions(c.mod_potions);
+    ui.set_mod_crosshair(c.mod_crosshair);
+    ui.set_mod_fps(c.mod_fps);
+    set_accent(ui, c.theme_index);
+}
+
+fn main() {
+    let (config, config_error) = match load_config() {
+        Ok(config) => (config, None),
+        Err(error) => (LauncherConfig::default(), Some(error)),
+    };
+    let ui = MainWindow::new().unwrap_or_else(|error| {
+        eprintln!("Could not create KING CLIENT window: {error}");
+        process::exit(1);
+    });
+
+    apply(&ui, &config);
+    ui.set_active_page(
+        ["home", "mods", "settings"][config.start_index.clamp(0, 2) as usize].into(),
+    );
+    ui.on_theme_changed({
+        let weak = ui.as_weak();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                set_accent(&ui, ui.get_theme_index());
+            }
+        }
+    });
+    ui.on_reset_settings({
+        let weak = ui.as_weak();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                let old = match load_config() {
+                    Ok(config) => config,
+                    Err(error) => {
+                        ui.set_status_message(format!("Settings load failed: {error}").into());
+                        return;
+                    }
+                };
+                let fresh = LauncherConfig {
+                    player_name: old.player_name,
+                    offline_profiles: old.offline_profiles,
+                    ..Default::default()
+                };
+                apply(&ui, &fresh);
+                ui.invoke_save_settings();
+            }
+        }
+    });
+    ui.set_status_message(
+        config_error
+            .map(|error| format!("Settings load failed: {error}"))
+            .unwrap_or_else(|| {
+                if config.installed_client.is_some() {
+                    "Client installed. Check for updates before playing.".to_owned()
+                } else {
+                    "Install the native client from your repository to play.".to_owned()
+                }
+            })
+            .into(),
+    );
+    ui.set_update_status("Checking your GitHub repository…".into());
+    let latest_release = std::sync::Arc::new(std::sync::Mutex::new(None::<updates::Release>));
+
+    ui.on_check_updates({
+        let weak = ui.as_weak();
+        let latest_release = latest_release.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if ui.get_update_busy() {
+                return;
+            }
+            ui.set_update_busy(true);
+            ui.set_update_available(false);
+            ui.set_update_button_label("CHECK UPDATES".into());
+            ui.set_update_status("Checking the latest King Client release…".into());
+            ui.set_status_message("Checking your GitHub repository…".into());
+            let weak = ui.as_weak();
+            let latest_release = latest_release.clone();
+            std::thread::spawn(move || {
+                let result = updates::check_latest();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = weak.upgrade() else { return };
+                    ui.set_update_busy(false);
+                    match result {
+                        Ok(Some(release)) => {
+                            let installed = ui.get_client_version().to_string();
+                            if installed == release.version {
+                                ui.set_update_status(
+                                    format!("Client version {} is current.", release.version)
+                                        .into(),
+                                );
+                                ui.set_status_message("Your client is up to date.".into());
+                                if let Ok(mut latest) = latest_release.lock() {
+                                    *latest = None;
+                                }
+                            } else {
+                                ui.set_update_status(
+                                    format!("Version {} is available.", release.version).into(),
+                                );
+                                ui.set_status_message("A King Client update is available.".into());
+                                ui.set_update_available(true);
+                                ui.set_update_button_label("INSTALL UPDATE".into());
+                                if let Ok(mut latest) = latest_release.lock() {
+                                    *latest = Some(release);
+                                }
+                            }
+                        }
+                        Ok(None) => {
+                            ui.set_update_status(
+                                "No published King Client release was found in your repository."
+                                    .into(),
+                            );
+                            ui.set_status_message("No client release is available yet.".into());
+                            if let Ok(mut latest) = latest_release.lock() {
+                                *latest = None;
+                            }
+                        }
+                        Err(error) => {
+                            ui.set_update_status(format!("Update check failed: {error}").into());
+                            ui.set_status_message("Could not check for client updates.".into());
+                            if let Ok(mut latest) = latest_release.lock() {
+                                *latest = None;
+                            }
+                        }
+                    }
+                });
+            });
+        }
+    });
+
+    ui.on_install_update({
+        let weak = ui.as_weak();
+        let latest_release = latest_release.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if ui.get_update_busy() {
+                return;
+            }
+            let release = latest_release
+                .lock()
+                .ok()
+                .and_then(|latest| latest.clone());
+            let Some(release) = release else {
+                ui.set_update_status("Check for updates before installing.".into());
+                return;
+            };
+            ui.set_update_busy(true);
+            ui.set_update_available(false);
+            ui.set_update_status(format!("Downloading version {}…", release.version).into());
+            ui.set_status_message("Downloading and verifying the client package…".into());
+            let weak = ui.as_weak();
+            std::thread::spawn(move || {
+                let version = release.version.clone();
+                let result = updates::install_release(release);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = weak.upgrade() else { return };
+                    ui.set_update_busy(false);
+                    match result {
+                        Ok(executable) => {
+                            let mut config = match load_config() {
+                                Ok(config) => config,
+                                Err(error) => {
+                                    ui.set_update_status(
+                                        format!(
+                                            "Client installed, but settings could not be loaded: {error}"
+                                        )
+                                        .into(),
+                                    );
+                                    ui.set_status_message(
+                                        "Could not select the installed client.".into(),
+                                    );
+                                    return;
+                                }
+                            };
+                            config.installed_client = Some(executable);
+                            config.installed_client_version = Some(version.clone());
+                            match save_config(&config) {
+                                Ok(()) => {
+                                    ui.set_client_version(version.clone().into());
+                                    ui.set_update_status(
+                                        format!("Version {version} installed and ready.").into(),
+                                    );
+                                    ui.set_status_message(
+                                        "Client installed. Select PLAY to launch.".into(),
+                                    );
+                                    ui.set_update_button_label("CHECK UPDATES".into());
+                                }
+                                Err(error) => {
+                                    ui.set_update_status(
+                                        format!("Client installed, but settings could not be saved: {error}")
+                                            .into(),
+                                    );
+                                    ui.set_status_message(
+                                        "Could not save the selected client executable.".into(),
+                                    );
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            ui.set_update_status(format!("Install failed: {error}").into());
+                            ui.set_status_message("Client installation failed.".into());
+                        }
+                    }
+                });
+            });
+        }
+    });
+
+    let weak = ui.as_weak();
+    ui.on_save_settings({
+        let weak = weak.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                let mut current = match load_config() {
+                    Ok(config) => config,
+                    Err(error) => {
+                        ui.set_status_message(format!("Settings load failed: {error}").into());
+                        return;
+                    }
+                };
+                current.player_name = ui.get_player_name().to_string().trim().to_string();
+                if current.player_name.is_empty() {
+                    current.player_name = "Player".to_string();
+                }
+                current.ram_gb = ui.get_ram_gb().clamp(2, 32);
+                current.version = GAME_VERSION.to_string();
+                current.selected_edition = ui.get_selected_edition().to_string();
+                current.game_directory = ui.get_game_directory().to_string();
+                current.equipped_cosmetic = ui.get_equipped_cosmetic().to_string();
+                current.mod_keystrokes = ui.get_mod_keystrokes();
+                current.mod_cps = ui.get_mod_cps();
+                current.mod_armor = ui.get_mod_armor();
+                current.mod_potions = ui.get_mod_potions();
+                current.mod_crosshair = ui.get_mod_crosshair();
+                current.mod_fps = ui.get_mod_fps();
+                current.theme_index = ui.get_theme_index();
+                current.background_index = ui.get_background_index();
+                current.dim_index = ui.get_dim_index();
+                current.start_index = ui.get_start_index();
+                current.resolution_index = ui.get_resolution_index();
+                current.fullscreen = ui.get_fullscreen();
+                current.close_on_launch = ui.get_close_on_launch();
+                current.jvm_args = ui.get_jvm_args().to_string();
+
+                match save_config(&current) {
+                    Ok(()) => ui.set_status_message("Settings saved".into()),
+                    Err(error) => ui.set_status_message(format!("Save failed: {error}").into()),
+                }
+            }
+        }
+    });
+
+    let weak = ui.as_weak();
+    ui.on_create_offline_profile({
+        let weak = weak.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                let mut current = match load_config() {
+                    Ok(config) => config,
+                    Err(error) => {
+                        ui.set_status_message(format!("Settings load failed: {error}").into());
+                        return;
+                    }
+                };
+                let name = ui.get_player_name().to_string().trim().to_string();
+                if let Err(error) = validate_offline_player_name(&name) {
+                    ui.set_status_message(error.into());
+                    return;
+                }
+                if !current
+                    .offline_profiles
+                    .iter()
+                    .any(|p| p.eq_ignore_ascii_case(&name))
+                {
+                    current.offline_profiles.push(name.clone());
+                }
+                current.player_name = name.clone();
+                current.ram_gb = ui.get_ram_gb().clamp(2, 32);
+                current.version = GAME_VERSION.to_string();
+                current.selected_edition = ui.get_selected_edition().to_string();
+                current.game_directory = ui.get_game_directory().to_string();
+                current.equipped_cosmetic = ui.get_equipped_cosmetic().to_string();
+                if let Err(error) = save_config(&current) {
+                    ui.set_status_message(format!("Profile save failed: {error}").into());
+                } else {
+                    ui.set_status_message(format!("Offline profile ready: {name}").into());
+                }
+            }
+        }
+    });
+
+    let weak = ui.as_weak();
+    ui.on_equip_cosmetic({
+        let weak = weak.clone();
+        move |cosmetic| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_equipped_cosmetic(cosmetic.clone());
+                let mut current = match load_config() {
+                    Ok(config) => config,
+                    Err(error) => {
+                        ui.set_status_message(format!("Settings load failed: {error}").into());
+                        return;
+                    }
+                };
+                current.equipped_cosmetic = cosmetic.to_string();
+                if let Err(error) = save_config(&current) {
+                    ui.set_status_message(format!("Cosmetic save failed: {error}").into());
+                } else {
+                    ui.set_status_message(format!("Equipped: {}", cosmetic).into());
+                }
+            }
+        }
+    });
+
+    let weak = ui.as_weak();
+    ui.on_launch_requested({
+        let weak = weak.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                let mut current = match load_config() {
+                    Ok(config) => config,
+                    Err(error) => {
+                        ui.set_status_message(format!("Settings load failed: {error}").into());
+                        return;
+                    }
+                };
+                current.player_name = ui.get_player_name().to_string();
+                current.ram_gb = ui.get_ram_gb().clamp(2, 32);
+                current.version = GAME_VERSION.to_string();
+                current.selected_edition = ui.get_selected_edition().to_string();
+                current.game_directory = ui.get_game_directory().to_string();
+                current.equipped_cosmetic = ui.get_equipped_cosmetic().to_string();
+                current.mod_keystrokes = ui.get_mod_keystrokes();
+                current.mod_cps = ui.get_mod_cps();
+                current.mod_armor = ui.get_mod_armor();
+                current.mod_potions = ui.get_mod_potions();
+                current.mod_crosshair = ui.get_mod_crosshair();
+                current.mod_fps = ui.get_mod_fps();
+                match NativeClientBackend.launch(&current) {
+                    Ok(()) => {
+                        ui.set_status_message("Native client process started.".into());
+                        if current.close_on_launch {
+                            let _ = slint::quit_event_loop();
+                        }
+                    }
+                    Err(error) => ui.set_status_message(error.into()),
+                }
+            }
+        }
+    });
+
+    ui.invoke_check_updates();
+
+    ui.run().unwrap_or_else(|error| {
+        eprintln!("KING CLIENT exited with an error: {error}");
+        process::exit(1);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offline_profile_names_follow_the_supported_character_limit() {
+        assert!(validate_offline_player_name("King_Client_9").is_ok());
+        assert!(validate_offline_player_name("").is_err());
+        assert!(validate_offline_player_name("name with spaces").is_err());
+        assert!(validate_offline_player_name("player-name").is_err());
+        assert!(validate_offline_player_name("12345678901234567").is_err());
+    }
+
+    #[test]
+    fn damaged_settings_are_reported_instead_of_discarded() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("launcher.json");
+        fs::write(&path, b"{").unwrap();
+
+        assert!(load_config_from(&path)
+            .unwrap_err()
+            .contains("Could not parse"));
+    }
+
+    #[test]
+    fn older_settings_receive_defaults_for_installed_client_fields() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("launcher.json");
+        fs::write(&path, r#"{"player_name":"OldProfile"}"#).unwrap();
+
+        let config = load_config_from(&path).unwrap();
+        assert_eq!(config.player_name, "OldProfile");
+        assert!(config.installed_client.is_none());
+        assert!(config.installed_client_version.is_none());
+    }
 }
