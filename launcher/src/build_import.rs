@@ -96,7 +96,7 @@ fn base_for(
 
 /// Installs the game program at `path` (or the one inside an archive there) as a new version on
 /// the game files of `requested` (default: [`base_for`]), prepared from another version where it
-/// can be, and uses it for the selected King Client instance. Importing the same program again uses
+/// can be, and uses it for the selected KNG Client instance. Importing the same program again uses
 /// the version it made before. Refused before anything is read unless the player said they trust
 /// the build (`trust_unsigned`), as a developer installation is (`developer_install::install`).
 pub fn import(
@@ -119,7 +119,7 @@ pub fn import_for(
     trust_unsigned: bool,
 ) -> Result<String, String> {
     if !trust_unsigned {
-        return Err(tr("An imported build is unsigned: King Client can't check where it came from. If you trust it, pass --trust-unsigned.").into());
+        return Err(tr("An imported build is unsigned: KNG Client can't check where it came from. If you trust it, pass --trust-unsigned.").into());
     }
     let file = path.file_name().map_or_else(
         || path.display().to_string(),
@@ -165,7 +165,7 @@ pub fn holds_game(path: &Path) -> bool {
 
 fn not_a_game(file: &str) -> String {
     trf(
-        "{file} is not a King Client game for this computer.",
+        "{file} is not a KNG Client game for this computer.",
         &[("file", file)],
     )
 }
@@ -265,7 +265,7 @@ fn read_at_most(from: impl Read, file: &str) -> Result<Vec<u8>, String> {
     Ok(program)
 }
 
-/// Whether `program` is a King Client game for this computer: it starts as this platform's programs
+/// Whether `program` is a KNG Client game for this computer: it starts as this platform's programs
 /// do (PE on Windows, Mach-O on macOS, ELF elsewhere: a Linux build picked on Windows would
 /// only fail to start) and carries the exact game executable identity signature.
 fn is_game(program: &[u8]) -> bool {

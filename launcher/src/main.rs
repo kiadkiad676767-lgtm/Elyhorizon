@@ -1,4 +1,4 @@
-//! King Client launcher: installs King Client builds, prepares them from the player's own Minecraft,
+//! KNG Client launcher: installs KNG Client builds, prepares them from the player's own Minecraft,
 //! and starts the client or a dedicated server.
 
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
@@ -297,10 +297,10 @@ struct Launcher {
     /// The restart for links.json's `min_launcher` was tried this start, or this launcher is
     /// what one started: it isn't tried (again) before the next start.
     min_restart_tried: bool,
-    /// The King Client version being installed as an update: whether it becomes the selected one is
+    /// The KNG Client version being installed as an update: whether it becomes the selected one is
     /// judged when it finishes.
     update_install: Option<String>,
-    /// The King Client version being installed because an instance was made or saved to play it: it
+    /// The KNG Client version being installed because an instance was made or saved to play it: it
     /// becomes the launcher's version only when the launcher has none.
     instance_install: Option<String>,
     /// The displayed instance when a manual install started.
@@ -315,7 +315,7 @@ struct Launcher {
     /// The install bar's previous and current fraction, so it moves rather than jumps.
     bar: (f32, f32),
     releases: Load<Vec<Release>>,
-    /// "King Client's update list is N days old", when the releases list is (`dist::stale_notice`).
+    /// "KNG Client's update list is N days old", when the releases list is (`dist::stale_notice`).
     stale_list: Option<String>,
     installed: Vec<String>,
     installing: Option<(String, f32)>,
@@ -485,7 +485,7 @@ struct Launcher {
     client_started: Option<std::time::SystemTime>,
     /// The folder the running game keeps its settings in: the game home, or a modpack's.
     client_home: Option<std::path::PathBuf>,
-    /// The King Client version the last game was started as, for the record of a graphics API
+    /// The KNG Client version the last game was started as, for the record of a graphics API
     /// switched after its start crash (`backend::api_fallback`).
     client_build: Option<String>,
     /// A game folder's graphics API notice, read once (`Self::api_notice`); emptied when a game
@@ -564,7 +564,7 @@ struct Launcher {
     collection: collection::Collection,
     /// Settings' "Connect an AI agent" (`agents_page`).
     agents: agents_page::AgentsUi,
-    /// How many play King Client now, while the server answers ("N playing now" on the Play page).
+    /// How many play KNG Client now, while the server answers ("N playing now" on the Play page).
     playing: Option<u64>,
     /// How many play on the official server now, while it answers ("M on the official SMP").
     official_players: Option<u64>,
@@ -609,7 +609,7 @@ struct Launcher {
     /// The Modpacks page: the imported packs (read when the page first opens), the one shown,
     /// the report's filter, and the pipeline step running now with its log.
     packs: Vec<horizon_launcher::modpacks::Imported>,
-    /// Modpacks installed from King Client's registry, each its own profile.
+    /// Modpacks installed from KNG Client's registry, each its own profile.
     registry_packs: Vec<horizon_launcher::browser::horizon::pack::Installed>,
     packs_loaded: Option<Instant>,
     /// The imported packs' read on a thread, and whether it may still apply (`load_packs`).
@@ -712,8 +712,8 @@ fn page_after_startup(page: Page, data_folder_failed: bool) -> Page {
 fn menus() -> Vec<Menu> {
     vec![
         Menu {
-            name: "King Client".into(),
-            items: vec![MenuItem::action(tr("Quit King Client"), Quit)],
+            name: "KNG Client".into(),
+            items: vec![MenuItem::action(tr("Quit KNG Client"), Quit)],
             disabled: false,
         },
         Menu {
@@ -820,7 +820,7 @@ mod tests {
             &installed,
             None,
             &[],
-            &["King Client"],
+            &["KNG Client"],
             "v0.2.97"
         ));
         assert!(super::removable(&installed, None, &[], &[], "v0.2.97"));
@@ -830,34 +830,34 @@ mod tests {
     fn a_press_on_a_sidebar_row_opens_its_menu_or_closes_it() {
         let open = |id: &str| Some((id.to_string(), false));
         assert_eq!(
-            super::row_menu_after_press(None, "King Client"),
-            open("King Client")
+            super::row_menu_after_press(None, "KNG Client"),
+            open("KNG Client")
         );
         assert_eq!(
-            super::row_menu_after_press(open("Other"), "King Client"),
-            open("King Client")
+            super::row_menu_after_press(open("Other"), "KNG Client"),
+            open("KNG Client")
         );
         assert_eq!(
-            super::row_menu_after_press(open("King Client"), "King Client"),
+            super::row_menu_after_press(open("KNG Client"), "KNG Client"),
             None
         );
         // A Delete… already pressed on another row does not carry over.
         assert_eq!(
-            super::row_menu_after_press(Some(("Other".into(), true)), "King Client"),
-            open("King Client")
+            super::row_menu_after_press(Some(("Other".into(), true)), "KNG Client"),
+            open("KNG Client")
         );
     }
 
     #[test]
     fn right_clicking_another_row_moves_the_open_menu_there() {
         use gpui::{point, px};
-        // King Client's menu was open; this press lands on Other's row, so the menu's
-        // mouse-down-out already closed King Client's and recorded its owner there.
+        // KNG Client's menu was open; this press lands on Other's row, so the menu's
+        // mouse-down-out already closed KNG Client's and recorded its owner there.
         let at_other = point(px(10.), px(60.));
         assert_eq!(
             super::row_menu_after_press_closed(
                 None,
-                Some((at_other, "King Client".to_string())),
+                Some((at_other, "KNG Client".to_string())),
                 Some(at_other),
                 "Other",
             ),
@@ -872,9 +872,9 @@ mod tests {
         assert_eq!(
             super::row_menu_after_press_closed(
                 None,
-                Some((at_horizon, "King Client".to_string())),
+                Some((at_horizon, "KNG Client".to_string())),
                 Some(at_horizon),
-                "King Client",
+                "KNG Client",
             ),
             None
         );
@@ -887,16 +887,16 @@ mod tests {
         // and its record sits at that empty position.
         let at_empty = point(px(200.), px(20.));
         let at_horizon = point(px(10.), px(20.));
-        let closed = Some((at_empty, "King Client".to_string()));
-        // The next press, on King Client's row at its own position, is new: it opens.
+        let closed = Some((at_empty, "KNG Client".to_string()));
+        // The next press, on KNG Client's row at its own position, is new: it opens.
         assert_eq!(
-            super::row_menu_after_press_closed(None, closed.clone(), Some(at_horizon), "King Client",),
-            Some(("King Client".to_string(), false))
+            super::row_menu_after_press_closed(None, closed.clone(), Some(at_horizon), "KNG Client",),
+            Some(("KNG Client".to_string(), false))
         );
         // A keyboard click has no press position, so it toggles as before too.
         assert_eq!(
-            super::row_menu_after_press_closed(None, closed, None, "King Client"),
-            Some(("King Client".to_string(), false))
+            super::row_menu_after_press_closed(None, closed, None, "KNG Client"),
+            Some(("KNG Client".to_string(), false))
         );
     }
 
@@ -1043,7 +1043,7 @@ mod tests {
             java: None,
         };
         let instances = [
-            make("inst-1", "King Client", Kind::Default),
+            make("inst-1", "KNG Client", Kind::Default),
             make("inst-2", "Latest", Kind::Own),
             make("blank", "   ", Kind::Own),
             make("port:cool-pack", "Cool Pack", Kind::Port),
@@ -1052,7 +1052,7 @@ mod tests {
 
         assert_eq!(
             other_game_info(&instances, Some("inst-1")),
-            (Some("King Client"), true)
+            (Some("KNG Client"), true)
         );
         assert_eq!(
             other_game_info(&instances, Some("inst-2")),
@@ -1076,8 +1076,8 @@ mod tests {
         assert_eq!(other_game_info(&instances, None), (None, false));
 
         assert_eq!(
-            other_game_label(RowPhase::Running, Some("King Client")),
-            "King Client is running"
+            other_game_label(RowPhase::Running, Some("KNG Client")),
+            "KNG Client is running"
         );
         assert_eq!(
             other_game_label(RowPhase::Running, Some("   ")),
@@ -1088,8 +1088,8 @@ mod tests {
             "Another instance is running"
         );
         assert_eq!(
-            other_game_label(RowPhase::Starting, Some("King Client")),
-            "King Client is starting"
+            other_game_label(RowPhase::Starting, Some("KNG Client")),
+            "KNG Client is starting"
         );
         assert_eq!(
             other_game_label(RowPhase::Starting, None),
@@ -1130,10 +1130,10 @@ mod tests {
     #[test]
     fn the_app_menu_has_quit() {
         let menus = super::menus();
-        assert_eq!(menus[0].name, "King Client");
+        assert_eq!(menus[0].name, "KNG Client");
         assert!(matches!(
             &menus[0].items[0],
-            gpui::MenuItem::Action { name, .. } if name == "Quit King Client"
+            gpui::MenuItem::Action { name, .. } if name == "Quit KNG Client"
         ));
     }
 

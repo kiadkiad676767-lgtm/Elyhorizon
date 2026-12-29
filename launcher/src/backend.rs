@@ -27,7 +27,7 @@ pub const AGENT_DOCS_URL: &str = "https://playhorizon.dev/docs/agents";
 /// This launcher's version: the release workflow sets `HORIZON_LAUNCHER_VERSION` from the
 /// tag it builds (no version-bump commits); other builds say Cargo.toml's.
 pub const VERSION: &str = version_or(option_env!("HORIZON_LAUNCHER_VERSION"));
-/// Launcher releases are tagged `launcher@X.Y.Z` from 0.2 on (docs/versioning.md), and King Client's
+/// Launcher releases are tagged `launcher@X.Y.Z` from 0.2 on (docs/versioning.md), and KNG Client's
 /// own `vX.Y.Z`. Before 0.2 they were `launcher-vX.Y.Z` and `vYYYY.MM.DD[.N]`: every 0.2 tag is
 /// newer than every one of those ([`release_order`]).
 pub const LAUNCHER_TAG_PREFIX: &str = "launcher@";
@@ -104,7 +104,7 @@ const fn platform_assets(os: &str, arch: &str) -> Option<(&'static str, &'static
 /// what `horizon-launcher-setup-arm64.exe` installs.
 const OWN_ASSETS: Option<(&str, &str)> =
     platform_assets(std::env::consts::OS, std::env::consts::ARCH);
-/// The game build this launcher installs, None where King Client has none.
+/// The game build this launcher installs, None where KNG Client has none.
 pub const ASSET: Option<&str> = match OWN_ASSETS {
     Some((game, _)) => Some(game),
     None => None,
@@ -562,7 +562,7 @@ pub(crate) fn rate_limited(code: u16, header: impl Fn(&str) -> Option<String>) -
                 || header("retry-after").is_some()))
 }
 
-/// A King Client game tag: `v` then a digit (`v2026.10.13`). Launcher tags never match.
+/// A KNG Client game tag: `v` then a digit (`v2026.10.13`). Launcher tags never match.
 pub fn is_game_tag(tag: &str) -> bool {
     tag.strip_prefix('v')
         .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
@@ -572,7 +572,7 @@ pub fn is_game_tag(tag: &str) -> bool {
 pub fn launcher_version(tag: &str) -> Option<&str> {
     tag.strip_prefix(LAUNCHER_TAG_PREFIX)
         .or_else(|| tag.strip_prefix(OLD_LAUNCHER_TAG_PREFIX))
-        .or_else(|| tag.strip_prefix("king-client-v"))
+        .or_else(|| tag.strip_prefix("kng-client-v"))
         .or_else(|| tag.strip_prefix("elyhorizon-v"))
         .filter(|v| v.starts_with(|c: char| c.is_ascii_digit()))
 }
@@ -598,7 +598,7 @@ fn own_tag_of(tag: Option<&str>, injected: Option<&str>) -> String {
     }
 }
 
-/// Where a tag or version stands among King Client's releases (docs/versioning.md): the tags from
+/// Where a tag or version stands among KNG Client's releases (docs/versioning.md): the tags from
 /// before 0.2 (`vYYYY.MM.DD[.N]`, `launcher-vX.Y.Z`) and bare versions first, compared number by
 /// number with missing parts as zero and anything after a `-` ignored, as launchers always did;
 /// then the 0.2 tags (`vX.Y.Z`, `launcher@X.Y.Z`) in semver's order, a pre-release
@@ -609,7 +609,7 @@ pub enum ReleaseOrder {
     Before02(Vec<u64>),
     Semver([u64; 3], Prerelease),
     /// A Nightly (`nightly-<date>-<commit>`), by its date: newer than every release, since the
-    /// Nightly is the only build King Client ships.
+    /// Nightly is the only build KNG Client ships.
     Nightly(String),
 }
 
@@ -780,7 +780,7 @@ fn is_launcher_tag(tag: &str) -> bool {
     launcher_version(tag).is_some()
 }
 
-/// King Client builds the releases list offers, newest first: Nightlies, then releases.
+/// KNG Client builds the releases list offers, newest first: Nightlies, then releases.
 /// The newest Nightly with a build for this platform is current. Launcher, SDK and tool tags
 /// are left out.
 pub fn releases() -> Result<Vec<Release>, String> {
@@ -845,7 +845,7 @@ fn launcher_releases_in(list: &horizon_release_sign::dist::Releases) -> Vec<Rele
     parse_releases(list, launcher_asset(), is_launcher_tag)
 }
 
-/// The newest King Client release that has a build for this platform.
+/// The newest KNG Client release that has a build for this platform.
 pub fn latest(releases: &[Release]) -> Option<&Release> {
     releases.iter().find(|r| r.asset.is_some())
 }
@@ -1280,7 +1280,7 @@ pub(crate) fn listed_file(
     crate::dist::small_from(bases, &tag.tag, sums, crate::dist::MAX_SUMS, |b| {
         tag.check_sums(b)
     })?
-    .ok_or_else(|| format!("{} has no {sums} on King Client's download hosts.", tag.tag))?;
+    .ok_or_else(|| format!("{} has no {sums} on KNG Client's download hosts.", tag.tag))?;
     pinned_file(bases, tag, name)
 }
 
@@ -1338,7 +1338,7 @@ pub fn install(release: &Release, progress: impl Fn(f32)) -> Result<(), String> 
             listed,
             (asset.ok_or_else(no_build)?, fallback),
         )?,
-        None => return Err(format!("{tag} is not a King Client release.")),
+        None => return Err(format!("{tag} is not a KNG Client release.")),
     };
     install_as(
         tag,
@@ -1428,7 +1428,7 @@ fn disk_use_in(dir: &Path) -> u64 {
     size(dir)
 }
 
-/// The Minecraft version a King Client build targets, from its research-lock.json.
+/// The Minecraft version a KNG Client build targets, from its research-lock.json.
 pub fn game_version(tag: &str) -> String {
     game_version_at(&version_dir(tag))
 }
@@ -1576,7 +1576,7 @@ pub fn resources_summary(prepared: bool, sounds: bool, version: &str) -> String 
     use crate::i18n::trf;
     match (prepared, sounds) {
         (false, _) => trf(
-            "Not prepared. King Client needs the files of your own Minecraft {version}.",
+            "Not prepared. KNG Client needs the files of your own Minecraft {version}.",
             &[("version", version)],
         ),
         (true, true) => trf("Prepared for Minecraft {version}", &[("version", version)]),
@@ -2038,7 +2038,7 @@ fn should_refill_own_store(own: &Path, resources: &Path) -> bool {
     own.join("assets/indexes").is_dir() && !prepare::missing_extras(resources).is_empty()
 }
 
-/// King Client's own download (an owner's) may have stopped before the extras (such as fonts, sounds,
+/// KNG Client's own download (an owner's) may have stopped before the extras (such as fonts, sounds,
 /// or languages), and the copies of `complete_assets` read them from its store: asked again, once per
 /// run, through the same owner gate as any download from Mojang (`download_for_owner`), which keeps
 /// the files already whole. Called where a download is expected (`reuse_prepared_everywhere`), never
@@ -2126,7 +2126,7 @@ fn complete_assets_in(
     }
 }
 
-/// The Minecraft folders whose asset store can hold what a prepared version lacks: King Client's own
+/// The Minecraft folders whose asset store can hold what a prepared version lacks: KNG Client's own
 /// download first, then the one chosen in the launcher, the official launcher's (or
 /// HORIZON_MINECRAFT_DIR), the folder other launchers' files are linked into, then every
 /// launcher's default folder.
@@ -2229,7 +2229,7 @@ fn download_for_owner(
 }
 
 /// Downloads Minecraft `id` (any version on Mojang's list, its version file's sha1 from it) into
-/// King Client's own game folder, in the official launcher's layout, for an account that owns the
+/// KNG Client's own game folder, in the official launcher's layout, for an account that owns the
 /// game (asked again now). Returns that folder.
 pub fn download_version_for_owner(
     id: &str,
@@ -2257,7 +2257,7 @@ pub fn java_game(
 ) -> Result<Command, String> {
     let game = instance.java.as_ref().ok_or_else(|| {
         format!(
-            "{} plays King Client, not Minecraft: Java Edition",
+            "{} plays KNG Client, not Minecraft: Java Edition",
             instance.name
         )
     })?;
@@ -2367,7 +2367,7 @@ fn download_for(
                 sources::Os::Windows => "windows",
             };
             mojang::download_http(pins, dir, os, mojang::JOBS, fetch, &mojang::CANCEL, log).map_err(|e| {
-                format!("\n  • King Client tried to download {v} from Mojang for {name}, but: {e}")
+                format!("\n  • KNG Client tried to download {v} from Mojang for {name}, but: {e}")
             })
         }
         Ok(pass) => Err(crate::i18n::trf(
@@ -2391,7 +2391,7 @@ fn store_launcher_folder(local: &Path) -> PathBuf {
 /// The Java home for this version: a runtime for precompiled exporters, a JDK for older
 /// preparers or changed sources. Forward the selection to external preparers too.
 /// Else try the official launcher's Java in `games`, then download the runtime named by
-/// `manifest` into King Client's game folder (Mojang's runtimes are whole JDKs).
+/// `manifest` into KNG Client's game folder (Mojang's runtimes are whole JDKs).
 fn java(
     major: i64,
     compiler: bool,
@@ -2434,7 +2434,7 @@ fn java(
     let runtime = data_dir().join("minecraft").join("runtime");
     let home = mojang::java_runtime_http(&component, &runtime, mojang::JOBS, &fetch, &mojang::CANCEL, log)
         .map_err(|e| {
-        format!("{missing}\n  • King Client also tried to download Minecraft's own Java from Mojang, but: {e}")
+        format!("{missing}\n  • KNG Client also tried to download Minecraft's own Java from Mojang, but: {e}")
     })?;
     // On macOS the download's Java home is inside its jre.bundle (#17894).
     let home = prepare::java::runtime_home(&home).unwrap_or(home);
@@ -2483,7 +2483,7 @@ fn incomplete_or_not_found(
 /// Where the preparation takes Minecraft's files from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MinecraftFrom {
-    /// King Client's own pinned store (downloaded/reused from Mojang) when a signed-in account
+    /// KNG Client's own pinned store (downloaded/reused from Mojang) when a signed-in account
     /// verifiably owns the game; otherwise the player's own install (any launcher's).
     Install,
     /// Mojang, for the signed-in account that owns the game ("Download and prepare").
@@ -2561,7 +2561,7 @@ pub fn preparer(
         .ok_or("The version's research-lock.json doesn't pin the Minecraft files")?;
     let minecraft = {
         let own = data_dir().join("minecraft");
-        let mut known = vec![("King Client's own download", own.clone())];
+        let mut known = vec![("KNG Client's own download", own.clone())];
         known.extend(
             sources::Folders::current()
                 .map(|f| sources::known_folders(sources::Os::current(), &f))
@@ -2869,7 +2869,7 @@ impl StartCrash {
 }
 
 /// The API a game's output ends in a crash on while its renderer started: the last adapter line
-/// (`King Client renderer: <GPU> (<backend>, <type>)`) names Vulkan or OpenGL (`Gl`), and no first
+/// (`KNG Client renderer: <GPU> (<backend>, <type>)`) names Vulkan or OpenGL (`Gl`), and no first
 /// frame follows. A native crash in a graphics driver leaves no crash report, only those lines
 /// (#746, #18291).
 pub fn renderer_start_crash<S: AsRef<str>>(
@@ -2892,12 +2892,12 @@ pub fn renderer_start_crash<S: AsRef<str>>(
     crashed
 }
 
-/// The backend an adapter line names: `King Client renderer: <GPU> (<backend>, <type>)`, `<type>`
+/// The backend an adapter line names: `KNG Client renderer: <GPU> (<backend>, <type>)`, `<type>`
 /// one of wgpu's device types. The start's step lines can end in a parenthesis too, such as
 /// `device ready; configuring the surface (1280x720 Bgra8Unorm, Fifo)`.
 fn adapter_backend(line: &str) -> Option<&str> {
     const DEVICE_TYPES: [&str; 5] = ["Other", "IntegratedGpu", "DiscreteGpu", "VirtualGpu", "Cpu"];
-    let (_, tail) = line.strip_prefix("King Client renderer: ")?.rsplit_once(" (")?;
+    let (_, tail) = line.strip_prefix("KNG Client renderer: ")?.rsplit_once(" (")?;
     let (backend, kind) = tail.strip_suffix(')')?.split_once(", ")?;
     DEVICE_TYPES.contains(&kind).then_some(backend)
 }
@@ -3121,7 +3121,7 @@ fn start_crash_action_with_env<S: AsRef<str>>(
                 }),
                 Ok(false) => None,
                 Err(e) => {
-                    eprintln!("King Client launcher: could not switch to {label}: {e}");
+                    eprintln!("KNG Client launcher: could not switch to {label}: {e}");
                     None
                 }
             }
@@ -3171,7 +3171,7 @@ pub fn switch_after_start_crash(
             return;
         }
         if let Err(e) = api_fallback::record_switch(home, "auto", api, build) {
-            eprintln!("King Client launcher: could not record the switch to {api}: {e}");
+            eprintln!("KNG Client launcher: could not record the switch to {api}: {e}");
         }
     };
     record(run_home);
@@ -3179,7 +3179,7 @@ pub fn switch_after_start_crash(
         match switch_from_auto(game_home, api) {
             Ok(true) => record(game_home),
             Ok(false) => {}
-            Err(e) => eprintln!("King Client launcher: could not switch the game home to {api}: {e}"),
+            Err(e) => eprintln!("KNG Client launcher: could not switch the game home to {api}: {e}"),
         }
     }
     Ok(true)
@@ -3350,7 +3350,7 @@ pub fn client_command(tag: &str) -> Command {
     }
     // PipeWire remembers volume and mute per application name. The game's own name is
     // "PipeWire ALSA [horizon-client]", shared with development and test runs, where
-    // muting it once left every later game silent: played from here it is "King Client".
+    // muting it once left every later game silent: played from here it is "KNG Client".
     if std::env::var_os("PIPEWIRE_PROPS").is_none() {
         cmd.env(
             "PIPEWIRE_PROPS",
@@ -3361,7 +3361,7 @@ pub fn client_command(tag: &str) -> Command {
 }
 
 /// The game's program: on macOS the one inside the version's Horizon.app, so the Dock and Cmd+Tab
-/// show King Client's name and icon (game_app.rs); the bare binary elsewhere, or if that fails.
+/// show KNG Client's name and icon (game_app.rs); the bare binary elsewhere, or if that fails.
 pub(crate) fn client_program(tag: &str) -> PathBuf {
     let dir = version_dir(tag);
     if let Some(bundled) = std::env::current_exe()
@@ -3740,7 +3740,7 @@ pub fn release_notes(tag: Option<&str>) -> Result<Release, String> {
     match tag {
         Some(tag) => release_selection::by_tag(&releases, tag)
             .cloned()
-            .ok_or_else(|| format!("No King Client release is tagged {tag}.")),
+            .ok_or_else(|| format!("No KNG Client release is tagged {tag}.")),
         None => releases
             .into_iter()
             .next()
@@ -3820,7 +3820,7 @@ impl Logged {
 
 // ----- Updates -----------------------------------------------------------------------------------
 
-/// What a check found: a King Client build newer than every installed one, and a newer launcher.
+/// What a check found: a KNG Client build newer than every installed one, and a newer launcher.
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct Updates {
     pub horizon: Option<Release>,
@@ -3864,7 +3864,7 @@ pub fn launcher_update(releases: &[Release]) -> Option<Release> {
 }
 
 fn launcher_update_from(releases: &[Release], own: &str) -> Option<Release> {
-    // KNG and legacy King Client bundles have their own game and account support.
+    // KNG and legacy KNG Client bundles have their own game and account support.
     // The upstream feed must not replace those launchers with another distribution.
     if is_fork_launcher(own) {
         return None;
@@ -3877,7 +3877,7 @@ fn launcher_update_from(releases: &[Release], own: &str) -> Option<Release> {
 }
 
 fn is_fork_launcher(tag: &str) -> bool {
-    tag.starts_with("king-client-v") || tag.starts_with("elyhorizon-v")
+    tag.starts_with("kng-client-v") || tag.starts_with("elyhorizon-v")
 }
 
 /// Load the game's release list and both update kinds from the same snapshot. A list error
@@ -3971,7 +3971,7 @@ fn install_tag_with(
         latest_installable_update(&releases).ok_or_else(|| crate::refusals::no_build(None))?
     } else {
         release_selection::by_tag(&releases, tag)
-            .ok_or_else(|| format!("No King Client release is tagged {tag}."))?
+            .ok_or_else(|| format!("No KNG Client release is tagged {tag}."))?
     };
     if release.asset.is_none() {
         return Err(crate::refusals::no_build(Some(&release.tag)));
@@ -4701,7 +4701,7 @@ pub(crate) fn launcher_pinned(
         entry.check_launcher_sums(file, &sums, &text, &snapshot.roles)?;
         Ok([sums, signature])
     })?
-    .ok_or_else(|| format!("{tag} is on none of King Client's download hosts."))?;
+    .ok_or_else(|| format!("{tag} is on none of KNG Client's download hosts."))?;
     Ok((pinned_file(bases, entry, asset)?, proof))
 }
 
@@ -4719,7 +4719,7 @@ fn offered_launcher<'a>(
     ),
     String,
 > {
-    let not_offered = || format!("{tag} is not a launcher update King Client's releases list offers.");
+    let not_offered = || format!("{tag} is not a launcher update KNG Client's releases list offers.");
     if launcher_version(tag).is_none() || compare_launcher_versions(tag, own).is_le() {
         return Err(not_offered());
     }
@@ -6487,22 +6487,22 @@ pub fn {f}("
     fn a_crash_after_the_vulkan_adapter_line_and_before_the_first_frame_is_a_start_crash() {
         let start = [
             "Horizon: resources loaded in 11.3s; 35723 block states, 1658 items, 67 biomes",
-            "King Client renderer: Intel(R) HD Graphics 530 (Vulkan, IntegratedGpu)",
+            "KNG Client renderer: Intel(R) HD Graphics 530 (Vulkan, IntegratedGpu)",
         ];
         let vulkan = Some(StartCrash::Vulkan);
         assert_eq!(renderer_start_crash(start), vulkan);
         // Step lines after the adapter, one ending in a parenthesis, keep it a start crash.
         let step = [
             start[1],
-            "King Client renderer: device ready; configuring the surface (1920x1080 Bgra8Unorm, Fifo)",
-            "King Client renderer: creating the pipelines",
+            "KNG Client renderer: device ready; configuring the surface (1920x1080 Bgra8Unorm, Fifo)",
+            "KNG Client renderer: creating the pipelines",
         ];
         assert_eq!(renderer_start_crash(step), vulkan);
         // A crash after the first frame is the game's, not the renderer start's.
         let later = [start[1], "Horizon: first frame after 812 ms"];
         assert_eq!(renderer_start_crash(later), None);
         // Already on DirectX 12, or no renderer yet: nothing to switch.
-        let dx12 = ["King Client renderer: Intel(R) HD Graphics 530 (Dx12, IntegratedGpu)"];
+        let dx12 = ["KNG Client renderer: Intel(R) HD Graphics 530 (Dx12, IntegratedGpu)"];
         assert_eq!(renderer_start_crash(dx12), None);
         assert_eq!(renderer_start_crash(&start[..1]), None);
         // Vulkan failed to open and DirectX 12 took over: its line is the last adapter.
@@ -6514,21 +6514,21 @@ pub fn {f}("
     #[test]
     fn a_crash_after_the_opengl_adapter_line_and_before_the_first_frame_is_an_opengl_start_crash() {
         let log = [
-            "King Client renderer: asking Vulkan for a graphics device",
-            "King Client renderer: trying DirectX 12 (Vulkan surface: Failed to create surface for any enabled backend: {})",
-            "King Client renderer: DirectX 12 has no conformant adapter (DirectX 12: only a software adapter (Microsoft Basic Render Driver)); asking again for the ones wgpu hides as non-conformant",
-            "King Client renderer: trying OpenGL (Vulkan surface: Failed to create surface for any enabled backend: {}; DirectX 12: only a software adapter (Microsoft Basic Render Driver))",
-            "King Client renderer: Intel(R) HD Graphics (Gl, IntegratedGpu)",
-            "King Client renderer: requesting the device (driver 4.0.0 - Build 10.18.10.5161) with features [CLEAR_TEXTURE | TIMESTAMP_QUERY] and the adapter's limits (buffers up to 2147483647 bytes)",
-            "King Client renderer: device ready; configuring the surface (1280x720 Bgra8Unorm, Fifo)",
-            "King Client renderer: HDR output not offered by this display",
-            "King Client renderer: creating the pipelines",
+            "KNG Client renderer: asking Vulkan for a graphics device",
+            "KNG Client renderer: trying DirectX 12 (Vulkan surface: Failed to create surface for any enabled backend: {})",
+            "KNG Client renderer: DirectX 12 has no conformant adapter (DirectX 12: only a software adapter (Microsoft Basic Render Driver)); asking again for the ones wgpu hides as non-conformant",
+            "KNG Client renderer: trying OpenGL (Vulkan surface: Failed to create surface for any enabled backend: {}; DirectX 12: only a software adapter (Microsoft Basic Render Driver))",
+            "KNG Client renderer: Intel(R) HD Graphics (Gl, IntegratedGpu)",
+            "KNG Client renderer: requesting the device (driver 4.0.0 - Build 10.18.10.5161) with features [CLEAR_TEXTURE | TIMESTAMP_QUERY] and the adapter's limits (buffers up to 2147483647 bytes)",
+            "KNG Client renderer: device ready; configuring the surface (1280x720 Bgra8Unorm, Fifo)",
+            "KNG Client renderer: HDR output not offered by this display",
+            "KNG Client renderer: creating the pipelines",
         ];
         assert_eq!(renderer_start_crash(log), Some(StartCrash::OpenGl));
         let framed = [log[4], log[8], "Horizon: first frame after 2310 ms"];
         assert_eq!(renderer_start_crash(framed), None);
         // Vulkan had a device but OpenGL took over later: OpenGL's crash, not Vulkan's.
-        let vulkan = "King Client renderer: Intel(R) HD Graphics 4000 (Vulkan, IntegratedGpu)";
+        let vulkan = "KNG Client renderer: Intel(R) HD Graphics 4000 (Vulkan, IntegratedGpu)";
         assert_eq!(
             renderer_start_crash([vulkan, log[4], log[8]]),
             Some(StartCrash::OpenGl)
@@ -6721,12 +6721,12 @@ pub fn {f}("
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let gl_log = [
-            "King Client renderer: Intel(R) HD Graphics 4000 (Gl, IntegratedGpu)",
-            "King Client renderer: creating the pipelines",
+            "KNG Client renderer: Intel(R) HD Graphics 4000 (Gl, IntegratedGpu)",
+            "KNG Client renderer: creating the pipelines",
         ];
         let vk_log = [
-            "King Client renderer: Intel(R) HD Graphics 4000 (Vulkan, IntegratedGpu)",
-            "King Client renderer: creating the pipelines",
+            "KNG Client renderer: Intel(R) HD Graphics 4000 (Vulkan, IntegratedGpu)",
+            "KNG Client renderer: creating the pipelines",
         ];
 
         // Manual graphicsApi:opengl keeps the setting and returns Manual guidance.
@@ -6910,7 +6910,7 @@ pub fn {f}("
         assert!(!is_game_tag("vnext"));
         assert_eq!(launcher_version("launcher-v0.2.0"), Some("0.2.0"));
         assert_eq!(launcher_version("launcher@0.2.0"), Some("0.2.0"));
-        assert_eq!(launcher_version("king-client-v0.2.0"), Some("0.2.0"));
+        assert_eq!(launcher_version("kng-client-v0.2.0"), Some("0.2.0"));
         assert!(!is_game_tag("launcher@0.2.0"));
         assert!(is_game_tag("v0.2.0"));
         assert!(is_launcher_tag("launcher@0.2.0"));
@@ -7197,8 +7197,8 @@ pub fn {f}("
             "launcher-v0.17.0"
         );
         assert_eq!(
-            own_tag_of(Some("king-client-v0.2.3"), Some("0.2.3")),
-            "king-client-v0.2.3"
+            own_tag_of(Some("kng-client-v0.2.3"), Some("0.2.3")),
+            "kng-client-v0.2.3"
         );
         assert_eq!(own_tag_of(None, Some("0.16.0")), "launcher-v0.16.0");
         assert_eq!(own_tag_of(Some(""), Some("0.16.0")), "launcher-v0.16.0");
@@ -7221,8 +7221,8 @@ pub fn {f}("
             prerelease: false,
             nightly: None,
         };
-        assert_eq!(launcher_version("king-client-v0.2.1"), Some("0.2.1"));
-        assert!(launcher_update_from(&[upstream.clone()], "king-client-v0.2.1").is_none());
+        assert_eq!(launcher_version("kng-client-v0.2.1"), Some("0.2.1"));
+        assert!(launcher_update_from(&[upstream.clone()], "kng-client-v0.2.1").is_none());
         assert_eq!(launcher_version("elyhorizon-v0.2.1"), Some("0.2.1"));
         assert!(launcher_update_from(&[upstream], "elyhorizon-v0.2.1").is_none());
     }
@@ -7230,7 +7230,7 @@ pub fn {f}("
     #[test]
     fn self_updates_are_limited_to_the_distribution_with_a_trusted_feed() {
         assert!(self_update_allowed_for(false, false, "launcher@0.2.0"));
-        assert!(!self_update_allowed_for(false, false, "king-client-v0.2.0"));
+        assert!(!self_update_allowed_for(false, false, "kng-client-v0.2.0"));
         assert!(!self_update_allowed_for(false, false, "elyhorizon-v0.2.0"));
         assert!(!self_update_allowed_for(false, true, "launcher@0.2.0"));
         assert!(!self_update_allowed_for(true, false, "launcher@0.2.0"));
@@ -7921,7 +7921,7 @@ pub fn {f}("
         }
     }
 
-    /// The Nightly is the only build King Client ships (docs/release-flow.md): every launcher takes the
+    /// The Nightly is the only build KNG Client ships (docs/release-flow.md): every launcher takes the
     /// current one as its update, over every release; the last week's are listed, never offered.
     #[test]
     fn every_launcher_updates_to_the_current_nightly() {
@@ -9261,7 +9261,7 @@ pub fn {f}("
         let start = std::time::SystemTime::now() - std::time::Duration::from_secs(2);
         assert!(crash_report_in_since(&dir, start).is_none());
         fs::create_dir_all(&dir).unwrap();
-        let report = "---- King Client Crash Report ----\n// Details below.\n\nTime: 2026-10-14 09:05:07\nDescription: Unexpected error\n\npanicked at src/game.rs:10:5:\nboom\n\t0: horizon_client::game::frame\n";
+        let report = "---- KNG Client Crash Report ----\n// Details below.\n\nTime: 2026-10-14 09:05:07\nDescription: Unexpected error\n\npanicked at src/game.rs:10:5:\nboom\n\t0: horizon_client::game::frame\n";
         fs::write(dir.join("crash-2026-10-14_09.05.07-client.txt"), report).unwrap();
         fs::write(dir.join("notes.txt"), "x").unwrap();
         assert_eq!(
@@ -9463,7 +9463,7 @@ pub fn {f}("
         );
         // The default instance's folder itself is refused the same way.
         let refused = agree_eula_in(&game, &game, &data).unwrap_err();
-        assert!(refused.contains("King Client"), "{refused}");
+        assert!(refused.contains("KNG Client"), "{refused}");
         assert!(!game.join("eula.txt").exists());
         #[cfg(unix)]
         {
@@ -9488,7 +9488,7 @@ pub fn {f}("
     #[test]
     fn a_server_command_refuses_the_game_home_and_builds_elsewhere() {
         let refused = server_command("nightly", &game_home()).unwrap_err();
-        assert!(refused.contains("King Client"), "{refused}");
+        assert!(refused.contains("KNG Client"), "{refused}");
         let folder =
             std::env::temp_dir().join(format!("horizon-server-folder-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);

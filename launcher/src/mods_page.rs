@@ -1,9 +1,9 @@
 //! The Mods page: its tabs are the kinds (mods, modpacks, resource packs, shader packs, data
-//! packs). Search King Client's own registry for what was made for King Client, or Modrinth for
+//! packs). Search KNG Client's own registry for what was made for KNG Client, or Modrinth for
 //! resource packs, shader packs and data packs (a Java instance's supported files
 //! always come from Modrinth, for its version), see where each comes
-//! from and how well it runs (a Java mod's jar is checked first; a King Client mod says whether it is
-//! signed and what it may do), install it with its checksum checked, turn King Client mods on and
+//! from and how well it runs (a Java mod's jar is checked first; a KNG Client mod says whether it is
+//! signed and what it may do), install it with its checksum checked, turn KNG Client mods on and
 //! off, and update or remove what was installed (`horizon_launcher::browser`). Imported modpacks
 //! are listed on its Modpacks tab.
 mod installed_cull;
@@ -33,7 +33,7 @@ const CHECKING: usize = 2;
 const PAGE: usize = 20;
 const DEFAULT_SCAN_PAGES: usize = 3;
 const SOURCES: [(SourceId, &str); 2] = [
-    (SourceId::Horizon, "King Client"),
+    (SourceId::Horizon, "KNG Client"),
     (SourceId::Modrinth, "Modrinth"),
 ];
 
@@ -55,7 +55,7 @@ pub(super) enum Event {
     Updates(u64, HashMap<(SourceId, String), UpdateOffer>),
     /// A Java mod's check: its jar read, or why it couldn't be.
     Checked((SourceId, String), Result<Box<Check>, String>),
-    /// What a King Client registry project says before install: signed or not, what it may do.
+    /// What a KNG Client registry project says before install: signed or not, what it may do.
     About(HashMap<String, Vec<String>>),
     /// Registry files taken down that the launcher turned off.
     TakenDown(Vec<String>),
@@ -175,7 +175,7 @@ pub(super) struct Mods {
     /// The registry native mods' versions the player picked on their Versions tab, by id
     /// (`horizon::chosen`), read with `installed`.
     pub(super) chosen: std::collections::BTreeMap<String, String>,
-    /// The King Client the selected instance played when its updates were last looked for.
+    /// The KNG Client the selected instance played when its updates were last looked for.
     pub(super) checked_for: Option<String>,
     loaded: bool,
     /// Whether the page searched for the instance as it is (its version and loader).
@@ -229,7 +229,7 @@ pub(super) struct Mods {
     tracked_native: std::cell::RefCell<Option<(String, bool)>>,
     /// Java mods' checks, by source and project.
     pub(super) checks: HashMap<(SourceId, String), Checking>,
-    /// King Client registry projects' trust and capabilities, by id ([`horizon::trust_and_capabilities`]).
+    /// KNG Client registry projects' trust and capabilities, by id ([`horizon::trust_and_capabilities`]).
     pub(super) about: HashMap<String, Vec<String>>,
     /// The project page, filters and images.
     pub(super) browse: super::mods_project::Browse,
@@ -572,7 +572,7 @@ impl Mods {
     }
 }
 
-/// The indices of `results` to list: with Show everything off, what doesn't run in King Client
+/// The indices of `results` to list: with Show everything off, what doesn't run in KNG Client
 /// stays out. A Modrinth mod's verdict comes from its jar check after the search, so the search
 /// alone can't leave these out; `results` keeps every row, as paging counts on it.
 fn shown(
@@ -945,7 +945,7 @@ impl Launcher {
         });
     }
 
-    /// At start: recover interrupted updates, then update every King Client instance's registry
+    /// At start: recover interrupted updates, then update every KNG Client instance's registry
     /// content when enabled ([`auto_update`]), reading the selected instance's list again after.
     pub(super) fn mods_auto_update(&mut self) {
         let enabled = self.settings.auto_updates_mods();
@@ -966,7 +966,7 @@ impl Launcher {
         });
     }
 
-    /// Turns a King Client mod the browser installed on or off, as the game's Options > Mods does;
+    /// Turns a KNG Client mod the browser installed on or off, as the game's Options > Mods does;
     /// in a Java instance, renames its file.
     pub(super) fn mods_switch(&mut self, e: &installed::Entry) {
         let home = self.mods.home();
@@ -1116,7 +1116,7 @@ impl Launcher {
         std::thread::spawn(move || {
             let mut found = HashMap::new();
             for e in entries {
-                // A King Client row whose file is missing offers Remove, not an update. (A Java
+                // A KNG Client row whose file is missing offers Remove, not an update. (A Java
                 // instance's jar turned off is renamed: its recorded file isn't there.)
                 if java.is_none() && installed::file_missing(&home, &e) {
                     continue;
@@ -1143,7 +1143,7 @@ impl Launcher {
     }
 
     /// What Update all updates and what its button counts: each installed pack a newer version
-    /// was found for, but not a King Client mod whose file is gone now (its row offers Remove).
+    /// was found for, but not a KNG Client mod whose file is gone now (its row offers Remove).
     pub(super) fn mods_updatable(&self) -> Vec<&installed::Entry> {
         let home = self.mods.home();
         let mut todo: Vec<_> = self
@@ -1180,7 +1180,7 @@ impl Launcher {
         let java = self.mods.java.clone();
         let instance = self
             .selected_instance()
-            .map_or_else(|| tr("King Client").to_owned(), |i| i.name.clone());
+            .map_or_else(|| tr("KNG Client").to_owned(), |i| i.name.clone());
         std::thread::spawn(move || {
             let count = todo.len();
             let (mut done, mut failed) = (Vec::new(), Vec::new());
@@ -1370,7 +1370,7 @@ impl Launcher {
         let java = self.mods.java.clone();
         let instance = self
             .selected_instance()
-            .map_or_else(|| "King Client".to_string(), |i| i.name.clone());
+            .map_or_else(|| "KNG Client".to_string(), |i| i.name.clone());
         let world = self.mods.selected_world().cloned();
         std::thread::spawn(move || {
             let last = std::cell::Cell::new(-1);
@@ -1623,7 +1623,7 @@ impl Launcher {
         let home = instance.map(|i| i.home.clone());
         let java = instance.and_then(|i| i.java.as_ref()).map(|j| j.target());
         let target_changed = self.mods.set_target(id, home, java);
-        // The instance moved to another King Client (picked, or an update it follows): the versions
+        // The instance moved to another KNG Client (picked, or an update it follows): the versions
         // that fit change, so look for updates again.
         let plays = self
             .selected_instance()
@@ -1747,7 +1747,7 @@ impl Launcher {
         removed
     }
 
-    /// The palette's search (`glass_palette`): up to four of King Client's registry mods for `text`,
+    /// The palette's search (`glass_palette`): up to four of KNG Client's registry mods for `text`,
     /// answered as [`Event::Palette`]. None for a Java instance, which takes Modrinth's files.
     pub(super) fn palette_mods(&mut self, text: &str, search: u64) {
         self.mods_load();
@@ -1784,7 +1784,7 @@ impl Launcher {
         }
         let header = page_header(
             "Mods",
-            tr("Browse the King Client Registry and find resource, shader and data packs on Modrinth."),
+            tr("Browse the KNG Client Registry and find resource, shader and data packs on Modrinth."),
             &t,
         );
         let this = cx.entity().downgrade();
@@ -1846,7 +1846,7 @@ impl Launcher {
                 .child(section_title("Browse modpacks", "search", &t));
         }
         body = body.child(controls);
-        // Native mods from a GitHub link: King Client instances, on the Mods tab.
+        // Native mods from a GitHub link: KNG Client instances, on the Mods tab.
         if self.mods.kind == PackKind::Mod && self.mods.java.is_none() {
             body = body.child(self.github_panel(cx));
         }
@@ -2381,7 +2381,7 @@ impl Launcher {
                     &t,
                 );
             } else if m.source() == SourceId::Horizon {
-                tr("Nothing in King Client's registry matches yet.")
+                tr("Nothing in KNG Client's registry matches yet.")
             } else if m.everything || !m.can_show_everything() {
                 tr("Nothing found.")
             } else {
@@ -2548,7 +2548,7 @@ pub(super) struct AutoTarget {
     pub(super) instance: instances::Instance,
 }
 
-/// Updates the registry projects of `targets`: King Client's own instances only, never a modpack's
+/// Updates the registry projects of `targets`: KNG Client's own instances only, never a modpack's
 /// profile, whose pack pins its mods. Returns what happened for the page's notice.
 /// `progress` hears the project each update is downloading.
 pub(super) fn auto_update(

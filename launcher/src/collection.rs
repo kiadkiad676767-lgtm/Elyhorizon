@@ -239,10 +239,10 @@ impl Launcher {
             .child(
                 text(theme::HEADING)
                     .text_color(t.ink)
-                    .child(tr("Help make King Client faster and steadier?")),
+                    .child(tr("Help make KNG Client faster and steadier?")),
             )
             .child(text(theme::UI).text_color(t.muted).child(trf(
-                "King Client can send a few things to its developers. {opening} Settings can change any of it at any time.",
+                "KNG Client can send a few things to its developers. {opening} Settings can change any of it at any time.",
                 &[("opening", tr(telemetry::OPENING))],
             )))
             .child(

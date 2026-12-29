@@ -1,8 +1,8 @@
-//! Nightly (docs/release-flow.md): the only build King Client ships since 2026-10-28, main plus the pull
+//! Nightly (docs/release-flow.md): the only build KNG Client ships since 2026-10-28, main plus the pull
 //! requests the trusted reviewers picked, published as the `nightly` pre-release a few times a day.
 //! Every launcher installs it as its update (`backend::horizon_update`), as its own version
 //! `nightly-<date>-<commit>`, beside the player's worlds, which it never touches. Its checksums must
-//! be the ones King Client's releases list pins (`backend::install`).
+//! be the ones KNG Client's releases list pins (`backend::install`).
 //!
 //! Before that it was opt-in and played in its own "Nightly" instance (`instances/nightly/`):
 //! that instance, and its worlds, stay, and keep following the Nightly.
@@ -215,7 +215,7 @@ pub struct StableBuild {
     pub week: Option<String>,
 }
 
-/// The last game release before King Client shipped only Nightlies (docs/release-flow.md, "Nightly
+/// The last game release before KNG Client shipped only Nightlies (docs/release-flow.md, "Nightly
 /// channel"). It and every older tag stay full releases on GitHub, so `releases/latest` keeps
 /// pointing at a game build for servers, but they are too old to be Stable.
 const LAST_BEFORE_NIGHTLIES: &str = "v0.2.97";
@@ -352,7 +352,7 @@ pub(crate) fn legacy_stable_latest(installed: &[String], selected: Option<&str>)
         .or_else(|| newest(installed, |tag| date_of(tag).is_some()))
 }
 
-/// The installed build a King Client instance on Latest plays for its channel.
+/// The installed build a KNG Client instance on Latest plays for its channel.
 pub fn latest_for(
     channel: Channel,
     installed: &[String],

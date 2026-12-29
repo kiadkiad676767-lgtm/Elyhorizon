@@ -136,7 +136,7 @@ fn existing_worlds_stay_where_they_are_and_every_folder_becomes_an_instance() {
     let all = list_in(&home, &data);
     let ids: Vec<&str> = all.iter().map(|i| i.id.as_str()).collect();
     assert_eq!(ids, [DEFAULT, "pack:cozy", "port:small-pack"]);
-    assert_eq!(all[0].name, "King Client");
+    assert_eq!(all[0].name, "KNG Client");
     assert_eq!(all[0].home, home);
     assert_eq!(all[1].home, home.join("horizon-packs/cozy/home"));
     assert_eq!(all[2].name, "Small Pack");
@@ -378,7 +378,7 @@ fn use_version_pins_only_the_selected_horizon_instance_and_newest_clears_it() {
     assert_eq!(selected().resolve_version(None).unwrap(), NOV_22);
     assert!(backend::remove_version(NOV_22)
         .unwrap_err()
-        .contains("King Client"));
+        .contains("KNG Client"));
     assert!(backend::version_dir(NOV_22)
         .join(backend::COMPLETE)
         .is_file());
@@ -405,7 +405,7 @@ fn use_version_pins_only_the_selected_horizon_instance_and_newest_clears_it() {
     use_version(NOV_21).unwrap();
     assert_eq!(selected().version, None);
 
-    // The window still shows King Client while another launcher selected the Java instance.
+    // The window still shows KNG Client while another launcher selected the Java instance.
     use_version_for(DEFAULT, NOV_21).unwrap();
     assert_eq!(find(DEFAULT).unwrap().version.as_deref(), Some(NOV_21));
     assert_eq!(selected().id, "selected");
@@ -807,7 +807,7 @@ fn play_time_reads_as_minutes_then_hours() {
 
 /// A Java instance: an empty folder of its own (the real game keeps its own options), its
 /// version in instances.json, kept by a copy, and refused by Play until the launcher starts
-/// the real game; King Client instances' entries stay as they were.
+/// the real game; KNG Client instances' entries stay as they were.
 #[test]
 fn a_java_instance_plays_one_minecraft_version_in_its_own_folder() {
     let root = scratch("java");
@@ -819,9 +819,9 @@ fn a_java_instance_plays_one_minecraft_version_in_its_own_folder() {
     assert_eq!(java.java.as_ref().unwrap().minecraft, "1.21.4");
     let copy = create_in(&home, &data, "Second", Some(&java), None).unwrap();
     assert_eq!(copy.java, java.java);
-    let horizon = create_in(&home, &data, "King Client two", None, None).unwrap();
+    let horizon = create_in(&home, &data, "KNG Client two", None, None).unwrap();
     assert_eq!(horizon.java, None);
-    // Home offers King Client's updates to a King Client instance only, never to a Java one (#18394).
+    // Home offers KNG Client's updates to a KNG Client instance only, never to a Java one (#18394).
     assert!(horizon.follows_horizon());
     assert!(!java.follows_horizon());
     let store = fs::read_to_string(data.join(FILE)).unwrap();
@@ -964,9 +964,9 @@ fn a_picture_is_kept_small_and_goes_to_the_trash() {
     fs::remove_dir_all(&root).unwrap();
 }
 
-/// Edit switches what an instance plays (King Client, Vanilla, a loader, another Minecraft version):
+/// Edit switches what an instance plays (KNG Client, Vanilla, a loader, another Minecraft version):
 /// its folder, with its worlds, mods and options, stays byte for byte as it was, a Java
-/// instance's settings come back after a turn as King Client, and what can't keep working is named
+/// instance's settings come back after a turn as KNG Client, and what can't keep working is named
 /// first. The game's home plays what it was made with.
 #[test]
 fn switching_what_an_instance_plays_keeps_its_worlds_mods_and_settings() {
@@ -1012,14 +1012,14 @@ fn switching_what_an_instance_plays_keeps_its_worlds_mods_and_settings() {
         }),
     };
 
-    // King Client to Fabric: both kinds of King Client mod stop loading; its world changes version.
+    // KNG Client to Fabric: both kinds of KNG Client mod stop loading; its world changes version.
     let now = find_in(&list_in(&home, &data), &made.id).unwrap();
     assert_eq!(
         unkept(&now, &fabric("1.21.1"), "26.3"),
         [
             Unkept::Mods {
                 count: 2,
-                made_for: "King Client".into()
+                made_for: "KNG Client".into()
             },
             Unkept::Worlds {
                 count: 1,
@@ -1058,7 +1058,7 @@ fn switching_what_an_instance_plays_keeps_its_worlds_mods_and_settings() {
         }
     );
 
-    // A turn as King Client, then Vanilla: the Java settings come back, nothing on disk moved.
+    // A turn as KNG Client, then Vanilla: the Java settings come back, nothing on disk moved.
     switch::switch_in(&home, &data, &made.id, Plays::Horizon).unwrap();
     let horizon = find_in(&list_in(&home, &data), &made.id).unwrap();
     assert_eq!(horizon.java, None);
@@ -1163,8 +1163,8 @@ fn a_server_folder_at_or_inside_an_instance_is_refused_by_name() {
     fs::create_dir_all(&alpha).unwrap();
     let refuse = |path: &Path| refuse_server_path_in(path, &game, &data).unwrap_err();
     // The default instance is the game home itself, and a folder inside it.
-    assert!(refuse(&game).contains("King Client"));
-    assert!(refuse(&game.join("saves/World/server")).contains("King Client"));
+    assert!(refuse(&game).contains("KNG Client"));
+    assert!(refuse(&game.join("saves/World/server")).contains("KNG Client"));
     // An own instance, the folder itself and one not made yet inside it.
     assert!(refuse(&alpha).contains("alpha"));
     assert!(refuse(&alpha.join("mine")).contains("alpha"));
@@ -1199,7 +1199,7 @@ fn a_server_folder_through_a_link_to_an_instance_is_refused() {
     assert!(refuse(&root.join("alias")).contains("alpha"));
     // The leaf does not exist yet: the link in its existing parent gives it away.
     assert!(refuse(&root.join("alias/mine")).contains("alpha"));
-    assert!(refuse(&root.join("game-alias/mine")).contains("King Client"));
+    assert!(refuse(&root.join("game-alias/mine")).contains("KNG Client"));
     assert_eq!(
         files(&alpha),
         before,

@@ -497,7 +497,7 @@ impl Launcher {
         wrap
     }
 
-    /// The Blocks filter bar. King Client's registry has its own sort control.
+    /// The Blocks filter bar. KNG Client's registry has its own sort control.
     pub(super) fn mods_filters(&mut self, cx: &mut Context<Self>) -> Div {
         let sort = (self.mods.source() != SourceId::Horizon).then(|| {
             self.mods_sort_dropdown(&self.mods_sorts(), self.mods.browse.filters.sort, cx)

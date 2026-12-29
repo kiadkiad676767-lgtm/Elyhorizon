@@ -430,7 +430,7 @@ impl Launcher {
                                         if self.settings.instance_versions_migrated {
                                             "Settings were not saved."
                                         } else {
-                                            "King Client cannot start until instance settings are saved."
+                                            "KNG Client cannot start until instance settings are saved."
                                         },
                                     )),
                                 )
@@ -527,7 +527,7 @@ impl Launcher {
     pub(crate) fn launcher_ready_note(&self, version: &str) -> String {
         if horizon_launcher::update_handoff::installs_on_close() {
             trf(
-                "Launcher {version} installs when you close King Client",
+                "Launcher {version} installs when you close KNG Client",
                 &[("version", version)],
             )
         } else {
@@ -626,7 +626,7 @@ impl Launcher {
         self.hand_over_launcher_update(true, cx);
     }
 
-    /// Installs the King Client version the last check found, keeping the player's choice of
+    /// Installs the KNG Client version the last check found, keeping the player's choice of
     /// version unless they were on the newest one.
     pub(crate) fn install_update(&mut self) {
         let Some(release) = self.updates.horizon.clone() else {

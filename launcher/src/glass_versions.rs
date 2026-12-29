@@ -100,7 +100,7 @@ impl Launcher {
         })
     }
 
-    /// The names of the King Client instances that play `tag`.
+    /// The names of the KNG Client instances that play `tag`.
     pub(crate) fn instances_using(&self, tag: &str) -> Vec<&str> {
         self.instances
             .list
@@ -132,7 +132,7 @@ impl Launcher {
         let page_title = ui::page_head(
             tr("Versions"),
             tr(
-                "King Client's Nightly builds, newest first. Your worlds live in the game \
+                "KNG Client's Nightly builds, newest first. Your worlds live in the game \
                 folder, so removing a version never touches them.",
             ),
         )
@@ -202,7 +202,7 @@ impl Launcher {
                                 .child(tr("Support the work below")),
                         )
                         .child(ui::text(14., FontWeight::NORMAL, ink::BODY).child(tr(
-                            "King Client is built in the open. Sponsors fund the next release.",
+                            "KNG Client is built in the open. Sponsors fund the next release.",
                         ))),
                 )
                 .child(
@@ -240,7 +240,7 @@ impl Launcher {
                 "Imported builds",
                 &build_import::is_imported,
                 Some(tr(
-                    "Unsigned: you picked these programs yourself, and King Client can't \
+                    "Unsigned: you picked these programs yourself, and KNG Client can't \
                     check where they came from. Updates never replace them.",
                 )),
                 on_disk,
@@ -261,7 +261,7 @@ impl Launcher {
                         && !listed.contains(&tag)
                 },
                 Some(tr(
-                    "Not in King Client's version list right now. You can still play or remove them.",
+                    "Not in KNG Client's version list right now. You can still play or remove them.",
                 )),
                 on_disk,
                 cx,
@@ -293,13 +293,13 @@ impl Launcher {
                 // A lost connection in plain words; anything else after what failed.
                 let said = match e.starts_with("No connection") {
                     true => download_error(e),
-                    false => trf("Couldn't load King Client's versions. {error}", &[("error", e)]),
+                    false => trf("Couldn't load KNG Client's versions. {error}", &[("error", e)]),
                 };
                 return page.child(state_card(said, true, cx));
             }
             Load::Ready(r) if r.is_empty() => {
                 return page.child(state_card(
-                    tr("King Client's version list came back empty.").into(),
+                    tr("KNG Client's version list came back empty.").into(),
                     true,
                     cx,
                 ));

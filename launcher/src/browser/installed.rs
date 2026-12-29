@@ -190,7 +190,7 @@ pub struct Step {
 }
 
 /// What installing `project` takes, dependencies first, checked before any byte is downloaded:
-/// every file runs in King Client and has a version to install.
+/// every file runs in KNG Client and has a version to install.
 pub fn plan(source: &dyn Source, project: &Project, everything: bool) -> Result<Vec<Step>, String> {
     if project.kind == Kind::Modpack {
         return Err(format!(
@@ -248,7 +248,7 @@ fn add(
     for id in &version.required {
         let needed = source.project(id).map_err(|_| {
             format!(
-                "{} needs {id} on {}, which isn't a pack King Client loads (a Java mod?).",
+                "{} needs {id} on {}, which isn't a pack KNG Client loads (a Java mod?).",
                 project.title,
                 source.id().label()
             )
@@ -288,7 +288,7 @@ fn select_version<'a>(
                 &[("pack", &project.title), ("why", why)],
             ),
             None => trf(
-                "{pack} has no version King Client runs.",
+                "{pack} has no version KNG Client runs.",
                 &[("pack", &project.title)],
             ),
         }
@@ -637,7 +637,7 @@ pub struct DataPackInstall {
 }
 
 /// Downloads a project's data pack (checksum checked) into the world folder `world`, under a
-/// free name. Refused when nothing in it runs in King Client yet. It isn't recorded with the
+/// free name. Refused when nothing in it runs in KNG Client yet. It isn't recorded with the
 /// browser's installs: the world's data pack list (Home, `worlds datapack-list`) has it.
 pub fn install_datapack(
     source: &dyn Source,
@@ -688,7 +688,7 @@ pub fn install_datapack(
         let coverage = crate::datapacks::coverage(&zip)?;
         if coverage.read.is_empty() {
             return Err(crate::i18n::trf(
-                "{title} would change nothing in King Client yet: King Client doesn't read its {files}.",
+                "{title} would change nothing in KNG Client yet: KNG Client doesn't read its {files}.",
                 &[("title", &project.title), ("files", &coverage.not_read())],
             ));
         }
