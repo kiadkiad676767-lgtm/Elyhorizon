@@ -8,8 +8,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /// Hosts a file may come from: Modrinth's and CurseForge's file servers, and the release assets
-/// of King Client's registry (and, see [`github_release_asset`], of the repository a registry entry
-/// names), besides the bases of King Client's signed registry list for a registry file ([`fetch_from`]).
+/// of KNG Client's registry (and, see [`github_release_asset`], of the repository a registry entry
+/// names), besides the bases of KNG Client's signed registry list for a registry file ([`fetch_from`]).
 const HOSTS: [&str; 4] = [
     "https://cdn.modrinth.com/",
     "https://edge.forgecdn.net/",
@@ -88,7 +88,7 @@ pub(super) fn refuse_from(file: &FileRef, listed: &dyn Fn(&str) -> bool) -> Opti
         && !github_release_asset(&file.url)
     {
         return Some(format!(
-            "{} isn't on Modrinth's, CurseForge's or King Client's file servers, or a GitHub release.",
+            "{} isn't on Modrinth's, CurseForge's or KNG Client's file servers, or a GitHub release.",
             file.url
         ));
     }

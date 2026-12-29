@@ -7,7 +7,7 @@
 //!
 //! The page is by kind (mods, modpacks, resource packs, shader packs, data packs); each kind
 //! searches its own source. Resource packs, shader packs and data packs can switch between
-//! King Client and Modrinth. A Java instance's supported files come from Modrinth. Kept in the mockup's
+//! KNG Client and Modrinth. A Java instance's supported files come from Modrinth. Kept in the mockup's
 //! patterns: Show everything, the filters, which instance or world installs go to (under the
 //! search); the
 //! project's page, its rating and why it runs or not (in the project's card); adding a native mod
@@ -34,10 +34,10 @@ impl Launcher {
         {
             // Results come in pages: only a last page gives the real count.
             if m.next_offset.is_some() {
-                return tr("Search King Client mods").into();
+                return tr("Search KNG Client mods").into();
             }
             trf(
-                "Search {count} King Client mods",
+                "Search {count} KNG Client mods",
                 &[("count", &m.results.len().to_string())],
             )
             .into()
@@ -50,7 +50,7 @@ impl Launcher {
         let t = self.theme;
         let instance = self
             .selected_instance()
-            .map_or_else(|| "King Client".to_owned(), |i| i.name.clone());
+            .map_or_else(|| "KNG Client".to_owned(), |i| i.name.clone());
         let head = ui::page_head(
             tr("Mods"),
             trf(
@@ -282,7 +282,7 @@ impl Launcher {
         wrap
     }
 
-    /// A quiet line under King Client's mod list when the registry holds mods this King Client can't
+    /// A quiet line under KNG Client's mod list when the registry holds mods this KNG Client can't
     /// use yet (made for the earlier mod system), with how many.
     fn mods_left_out_note(&self) -> Option<Div> {
         let m = &self.mods;
@@ -297,7 +297,7 @@ impl Launcher {
                 .gap(px(8.))
                 .child(ui::icon("information-circle", 14., white(ink::QUIET)))
                 .child(ui::text(13., FontWeight::NORMAL, ink::QUIET).child(trf(
-                    "{count} more mods made for King Client's earlier mod system are hidden until their authors update them.",
+                    "{count} more mods made for KNG Client's earlier mod system are hidden until their authors update them.",
                     &[("count", &count.to_string())],
                 ))),
         )
@@ -313,7 +313,7 @@ impl Launcher {
             let details = m.error_details;
             let horizon = m.source() == SourceId::Horizon;
             let what = if horizon {
-                tr("Couldn't load King Client's mod list.")
+                tr("Couldn't load KNG Client's mod list.")
             } else {
                 tr("The search didn't go through.")
             };
@@ -379,7 +379,7 @@ impl Launcher {
                     &[("query", m.text.text().trim())],
                 )
             } else if m.source() == SourceId::Horizon {
-                tr("Nothing in King Client's registry matches yet.").to_string()
+                tr("Nothing in KNG Client's registry matches yet.").to_string()
             } else if m.everything || !m.can_show_everything() {
                 tr("Nothing found.").to_string()
             } else {
@@ -705,7 +705,7 @@ impl Launcher {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(tone)
                         .child(trf(
-                            "{support} in King Client",
+                            "{support} in KNG Client",
                             &[("support", tr(support.label()))],
                         )),
                 )
@@ -742,7 +742,7 @@ impl Launcher {
                 .when(registry, |d| {
                     d.child(
                         div().flex().justify_center().mt(px(4.)).child(
-                            ui::link("mods-detail-policy", tr("King Client's mod policy"), &t)
+                            ui::link("mods-detail-policy", tr("KNG Client's mod policy"), &t)
                                 .on_click(|_, _, cx| cx.open_url(browser::horizon::POLICY)),
                         ),
                     )

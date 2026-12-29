@@ -289,7 +289,7 @@ impl Setup {
                 body = body
                     .child(
                         text(night::UI, c(n.ink_soft)).child(
-                            tr("Installs King Client for this account. No administrator needed.")
+                            tr("Installs KNG Client for this account. No administrator needed.")
                                 .to_string(),
                         ),
                     )
@@ -344,7 +344,7 @@ impl Setup {
             Stage::Welcome => {
                 body = body
                     .child(text(night::UI, c(n.ink_soft)).child(
-                        tr("Removes King Client from this computer. Your worlds and the game's folder stay.")
+                        tr("Removes KNG Client from this computer. Your worlds and the game's folder stay.")
                             .to_string(),
                     ))
                     .child(self.toggle(
@@ -383,8 +383,8 @@ impl Setup {
             }
             Stage::Done { left } => {
                 let said = match self.mode {
-                    Mode::Install => tr("King Client is installed.").to_string(),
-                    Mode::Uninstall => tr("King Client was removed.").to_string(),
+                    Mode::Install => tr("KNG Client is installed.").to_string(),
+                    Mode::Uninstall => tr("KNG Client was removed.").to_string(),
                 };
                 body = body.child(text(night::TITLE, c(n.ink)).child(said));
                 if !left.is_empty() {
@@ -405,7 +405,7 @@ impl Setup {
                 if self.mode == Mode::Install {
                     body = body.child(
                         div().flex().items_center().justify_end().child(
-                            crate::button("launch", tr("Launch King Client"), Kind::Primary, &t)
+                            crate::button("launch", tr("Launch KNG Client"), Kind::Primary, &t)
                                 .on_click(
                                     cx.listener(|this, _: &ClickEvent, _, cx| this.launch(cx)),
                                 ),
@@ -433,7 +433,7 @@ impl Setup {
             .flex()
             .flex_col()
             .gap(px(18.))
-            .child(text(night::DISPLAY, c(n.ink)).child(tr("King Client")))
+            .child(text(night::DISPLAY, c(n.ink)).child(tr("KNG Client")))
             .child(body)
     }
 }

@@ -33,7 +33,7 @@ jobs:
           if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$') { throw 'bad version' }
           "version=$version" >> $env:GITHUB_OUTPUT
           "HORIZON_LAUNCHER_VERSION=$version" >> $env:GITHUB_ENV
-          "HORIZON_LAUNCHER_TAG=king-client-v$version" >> $env:GITHUB_ENV
+          "HORIZON_LAUNCHER_TAG=kng-client-v$version" >> $env:GITHUB_ENV
           "HORIZON_VERSION=$version" >> $env:GITHUB_ENV
           $scratch = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
           foreach ($key in @('HORIZON_HOME','HORIZON_LAUNCHER_HOME','XDG_DATA_HOME','XDG_CONFIG_HOME','HORIZON_LAUNCHER_TRASH','HORIZON_LAUNCHER_CLIPBOARD','HORIZON_LAUNCHER_DESKTOP')) {
@@ -50,6 +50,8 @@ jobs:
           cache-bin: true
           cache-all-crates: true
           cache-on-failure: true
+      - name: Test setup executable detection
+        run: cargo test --manifest-path launcher/Cargo.toml --release --locked --lib setup_name_recognizes_kng_and_legacy_installers
       - name: Build launcher
         run: cargo build --manifest-path launcher/Cargo.toml --release --locked --bin horizon-launcher
       - name: Build client
@@ -58,14 +60,14 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          $folder = 'dist/King-Client'
+          $folder = 'dist/KNG-Client'
           New-Item -ItemType Directory -Path $folder -Force | Out-Null
           Copy-Item launcher/target/release/horizon-launcher.exe $folder
-          Copy-Item launcher/target/release/horizon-launcher.exe "$folder/King-Client-setup.exe"
+          Copy-Item launcher/target/release/horizon-launcher.exe "$folder/KNG-Client-setup.exe"
           Copy-Item "target/release/horizon-client.exe" $folder
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, docs/elyby-account.md $folder
           Copy-Item packaging/windows/elyhorizon-readme.txt "$folder/README.txt"
-          $archive = "King-Client-$env:VERSION-windows-x64.zip"
+          $archive = "KNG-Client-$env:VERSION-windows-x64.zip"
           Compress-Archive -Path $folder -DestinationPath "dist/$archive"
       - name: Build installer
         env:
@@ -73,13 +75,44 @@ jobs:
         run: |
           $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
           if (!(Test-Path $compiler)) { throw 'Inno Setup 6 compiler is missing' }
-          $payload = (Resolve-Path dist/King-Client).Path
+          $payload = (Resolve-Path dist/KNG-Client).Path
           $output = (Resolve-Path dist).Path
           $numeric = ($env:VERSION -split '-')[0] + '.0'
           & $compiler "/DAppVersion=$env:VERSION" "/DNumericVersion=$numeric" "/DPayloadDir=$payload" "/DBuildOutputDir=$output" packaging/windows/elyhorizon.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify installer install and uninstall
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $installed = Join-Path $env:RUNNER_TEMP ('kng-client-install-' + [guid]::NewGuid().ToString('N'))
+          $setup = (Resolve-Path "dist/KNG-Client-$env:VERSION-windows-x64-setup.exe").Path
+          $process = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', '/TASKS=', "/DIR=`"$installed`"") -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer failed: $($process.ExitCode)" }
+          foreach ($name in @('horizon-launcher.exe', 'horizon-client.exe')) {
+            $expected = (Get-FileHash "dist/KNG-Client/$name" -Algorithm SHA256).Hash
+            if ((Get-FileHash (Join-Path $installed $name) -Algorithm SHA256).Hash -ne $expected) {
+              throw "Installer did not install the matching $name"
+            }
+          }
+          $uninstaller = Join-Path $installed 'unins000.exe'
+          if (!(Test-Path $uninstaller)) { throw 'Installer did not create its uninstaller' }
+          $process = Start-Process -FilePath $uninstaller -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Uninstaller failed: $($process.ExitCode)" }
+          foreach ($name in @('horizon-launcher.exe', 'horizon-client.exe')) {
+            if (Test-Path (Join-Path $installed $name)) { throw "Uninstaller left $name behind" }
+          }
+      - name: Report account configuration
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:HORIZON_MSA_CLIENT_ID)) {
+            Add-Content $env:GITHUB_STEP_SUMMARY 'Microsoft account sign-in is unavailable in this build: HORIZON_MSA_CLIENT_ID is not configured.'
+          }
+          if ([string]::IsNullOrWhiteSpace($env:HORIZON_ELY_CLIENT_ID)) {
+            Add-Content $env:GITHUB_STEP_SUMMARY 'Ely.by sign-in is unavailable in this build: HORIZON_ELY_CLIENT_ID is not configured.'
+          }
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: King-Client-installer
-          path: dist/*-setup.exe
+          name: KNG-Client-installer
+          path: dist/KNG-Client-${{ steps.version.outputs.version }}-windows-x64-setup.exe
+          if-no-files-found: error
+          retention-days: 14

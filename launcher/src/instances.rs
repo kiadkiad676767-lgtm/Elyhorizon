@@ -1,7 +1,7 @@
 //! Instances: separate game folders, each with its own worlds, options and packs.
 //!
 //! Nothing that exists moves. The game's home (`backend::game_home`) stays the default instance,
-//! "King Client", with its saves and options where they are. Imported modpacks (`ports/<pack>/home/`)
+//! "KNG Client", with its saves and options where they are. Imported modpacks (`ports/<pack>/home/`)
 //! and registry modpacks (`horizon-packs/<id>/home/`) are instances too, played from their own
 //! folders as before. New instances get `instances/<slug>/` in the game's home. What the player
 //! chooses about an instance (its name, icon, group) is kept in `instances.json` in the
@@ -33,7 +33,7 @@ pub enum Kind {
     Own,
     /// An imported Java modpack (modpacks.rs).
     Port,
-    /// A modpack from King Client's registry.
+    /// A modpack from KNG Client's registry.
     Pack,
 }
 
@@ -202,7 +202,7 @@ pub struct Meta {
     pub icon: Option<Icon>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
-    /// The King Client version this instance plays, kept when newer ones are installed. None follows
+    /// The KNG Client version this instance plays, kept when newer ones are installed. None follows
     /// its channel's Latest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
@@ -232,7 +232,7 @@ pub struct Meta {
     /// Set for a Minecraft: Java Edition instance: it plays the real game, not Horizon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub java: Option<JavaGame>,
-    /// A Java instance's own settings while it plays King Client, back when it plays Java again
+    /// A Java instance's own settings while it plays KNG Client, back when it plays Java again
     /// ([`switch`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub java_kept: Option<JavaGame>,
@@ -348,7 +348,7 @@ pub struct Instance {
     pub home: PathBuf,
     pub icon: Option<Icon>,
     pub group: Option<String>,
-    /// Its pinned King Client version, if any (`Meta::version`).
+    /// Its pinned KNG Client version, if any (`Meta::version`).
     pub version: Option<String>,
     /// Which builds it follows when it keeps no version.
     pub channel: Channel,
@@ -363,20 +363,20 @@ pub struct Instance {
 }
 
 impl Instance {
-    /// Ok when it plays King Client; for a Java instance, which starts its own game
-    /// (`backend::java_game`), that King Client's options don't apply to it.
+    /// Ok when it plays KNG Client; for a Java instance, which starts its own game
+    /// (`backend::java_game`), that KNG Client's options don't apply to it.
     fn horizon(&self) -> Result<(), String> {
         match &self.java {
             None => Ok(()),
             Some(java) => Err(format!(
                 "{} plays Minecraft {} (Java Edition), not Horizon: Play starts it, without a \
-                 King Client version.",
+                 KNG Client version.",
                 self.name, java.minecraft
             )),
         }
     }
 
-    /// The King Client version it pins when that version isn't in `installed` (deleted while the
+    /// The KNG Client version it pins when that version isn't in `installed` (deleted while the
     /// window was open, or not installed yet). Such an instance never falls back to another
     /// version: opening its worlds in one could upgrade them.
     pub fn missing_pin(&self, installed: &[String]) -> Option<&str> {
@@ -384,12 +384,12 @@ impl Instance {
         (!installed.iter().any(|t| t == pin)).then_some(pin)
     }
 
-    /// It takes Home's King Client update offers: it pins no version and plays King Client, not Java (#18394).
+    /// It takes Home's KNG Client update offers: it pins no version and plays KNG Client, not Java (#18394).
     pub fn follows_horizon(&self) -> bool {
         self.version.is_none() && self.java.is_none()
     }
 
-    /// The installed build this King Client instance plays. A missing pin cannot fall back.
+    /// The installed build this KNG Client instance plays. A missing pin cannot fall back.
     pub fn installed_version(
         &self,
         installed: &[String],
@@ -438,7 +438,7 @@ impl Instance {
     }
 }
 
-/// The instances, by the default game home and the launcher's data folder: King Client first, then
+/// The instances, by the default game home and the launcher's data folder: KNG Client first, then
 /// by group and name.
 pub fn list() -> Vec<Instance> {
     list_in(&backend::game_home(), &backend::data_dir())
@@ -526,7 +526,7 @@ fn list_with_packs(
     let mut out = vec![instance_at(
         store,
         DEFAULT.into(),
-        "King Client".into(),
+        "KNG Client".into(),
         Kind::Default,
         game_home.to_path_buf(),
         game_home.to_path_buf(),
@@ -670,7 +670,7 @@ fn colliding_instance(
     }
     // No listed instance matched: the game home itself is the default instance's folder.
     if listed.is_none() && is_within(resolved, game_home) {
-        return Some("King Client".into());
+        return Some("KNG Client".into());
     }
     listed.map(|(name, _)| name.to_string())
 }
@@ -683,7 +683,7 @@ fn refuse_paths_with(
     for path in paths {
         if let Some(instance) = colliding_instance(&resolved_path(path), game_home, homes) {
             return Err(crate::i18n::trf(
-                "{path} is inside the {instance} instance folder, so a dedicated server cannot use it. Choose a path outside your King Client instances.",
+                "{path} is inside the {instance} instance folder, so a dedicated server cannot use it. Choose a path outside your KNG Client instances.",
                 &[
                     ("path", &path.display().to_string()),
                     ("instance", &instance),
@@ -866,7 +866,7 @@ fn find_in(all: &[Instance], query: &str) -> Result<Instance, String> {
 }
 
 /// Moves an instance's folder to the Trash (where the player can get it back, worlds and all)
-/// and forgets it: its choices, and the selection when Play started it. King Client's own instance,
+/// and forgets it: its choices, and the selection when Play started it. KNG Client's own instance,
 /// the game's home, stays.
 pub fn delete(query: &str) -> Result<Instance, String> {
     let (gone, saved) = delete_with_selection(query)?;
@@ -1082,7 +1082,7 @@ fn used_versions(
     // A launcher's old selection can still be the only record of which build a world used.
     if !settings.instance_versions_migrated {
         if let Some(tag) = &settings.selected {
-            used.push((tag.clone(), crate::i18n::tr("King Client").into()));
+            used.push((tag.clone(), crate::i18n::tr("KNG Client").into()));
         }
     }
     Ok(used.into_iter())
@@ -1232,7 +1232,7 @@ pub fn create(name: &str, from: Option<&str>) -> Result<Instance, String> {
     )
 }
 
-/// Creates a King Client instance with its pin. The version is checked under the same lock as
+/// Creates a KNG Client instance with its pin. The version is checked under the same lock as
 /// deletion, before any files are copied or the instance is published.
 pub fn create_with_installation(
     name: &str,

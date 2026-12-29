@@ -148,8 +148,8 @@ fn measure(rows: &Rc<RefCell<HashMap<String, Bounds<Pixels>>>>, id: String) -> i
 }
 
 impl Launcher {
-    /// An instance's icon (`InstanceIcon`), `size` square with no frame: King Client's mark tile for
-    /// King Client's own instance; else its picture or the block chosen for it, round at 26 %; else
+    /// An instance's icon (`InstanceIcon`), `size` square with no frame: KNG Client's mark tile for
+    /// KNG Client's own instance; else its picture or the block chosen for it, round at 26 %; else
     /// its loader's or Minecraft's mark; else its initial on its colour (the accent when none was
     /// chosen), as `ColorTile` draws it.
     pub(super) fn glass_instance_icon(&mut self, i: &Instance, size: f32) -> AnyElement {
@@ -174,7 +174,7 @@ impl Launcher {
                         .into_any_element();
                 }
             }
-            // A King Client instance with no icon of its own: its initial on a colour of the
+            // A KNG Client instance with no icon of its own: its initial on a colour of the
             // picker's, the same each time for the same instance, so several read apart on
             // the rail. Java and modded ones keep their game's or loader's mark.
             None if i.java.is_none() && i.kind != InstanceKind::Port => {
@@ -265,7 +265,7 @@ impl Launcher {
                     summary.map_or_else(|| tr("Modpack").into(), |p| p.summary()),
                 )
             }
-            InstanceKind::Pack => (Tone::Off, tr("From King Client's registry").into()),
+            InstanceKind::Pack => (Tone::Off, tr("From KNG Client's registry").into()),
         }
     }
 
@@ -1424,7 +1424,7 @@ impl Launcher {
                     },
                 )),
             );
-        // King Client's own instance can't be deleted, nor one while a game runs.
+        // KNG Client's own instance can't be deleted, nor one while a game runs.
         let can_delete = instance.kind != InstanceKind::Default
             && self.client.is_none()
             && self.starting_client.is_none();
