@@ -152,88 +152,6 @@ fn validate_prepared_resources(directory: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn user_home() -> PathBuf {
-    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    std::env::var_os(var)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
-/// The folders a launcher keeps Minecraft 26.3 in, checked by `detect_minecraft_folder`.
-fn minecraft_folder_candidates() -> Vec<PathBuf> {
-    let mut folders = Vec::new();
-    if let Some(dir) = std::env::var_os("HORIZON_MINECRAFT_DIR").filter(|d| !d.is_empty()) {
-        folders.push(PathBuf::from(dir));
-    }
-    // Files the Horizon (Elyhorizon) launcher downloaded into its data folder.
-    if let Some(home) = std::env::var_os("HORIZON_LAUNCHER_HOME").filter(|d| !d.is_empty()) {
-        folders.push(PathBuf::from(home).join("minecraft"));
-    }
-    let data_dir = if cfg!(target_os = "macos") {
-        Some(user_home().join("Library/Application Support"))
-    } else if cfg!(windows) {
-        std::env::var_os("APPDATA").map(PathBuf::from)
-    } else {
-        Some(
-            std::env::var_os("XDG_DATA_HOME")
-                .filter(|d| !d.is_empty())
-                .map_or_else(|| user_home().join(".local/share"), PathBuf::from),
-        )
-    };
-    if let Some(data_dir) = data_dir {
-        folders.push(data_dir.join("horizon-launcher/minecraft"));
-    }
-    if cfg!(target_os = "macos") {
-        folders.push(user_home().join("Library/Application Support/minecraft"));
-    } else if cfg!(windows) {
-        let base = std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(user_home);
-        folders.push(base.join(".minecraft"));
-    } else {
-        folders.push(user_home().join(".minecraft"));
-    }
-    if cfg!(target_os = "macos") {
-        let app = Path::new("Applications/ATLauncher.app/Contents/Java");
-        folders.push(user_home().join("Library/Application Support/ATLauncher"));
-        folders.push(Path::new("/").join(app));
-        folders.push(user_home().join(app));
-    } else if cfg!(windows) {
-        if let Some(data) = std::env::var_os("APPDATA") {
-            folders.push(PathBuf::from(data).join("ATLauncher"));
-        }
-    } else {
-        let data = std::env::var_os("XDG_DATA_HOME")
-            .filter(|d| !d.is_empty())
-            .map_or_else(|| user_home().join(".local/share"), PathBuf::from);
-        let flatpak = user_home().join(".var/app/com.atlauncher.ATLauncher/data");
-        folders.push(data.join("atlauncher"));
-        folders.push(flatpak.join("atlauncher"));
-        folders.push(flatpak);
-    }
-    let curseforge = if cfg!(windows) { "" } else { "Documents" };
-    folders.push(user_home().join(curseforge).join("curseforge/minecraft/Install"));
-    folders
-}
-
-/// Whether `folder` holds the 26.3 game files: the official launcher layout or ATLauncher's.
-fn has_263_files(folder: &Path) -> bool {
-    let official = folder.join("versions/26.3/26.3.json").is_file()
-        && folder.join("versions/26.3/26.3.jar").is_file();
-    let atlauncher = folder.join("configs/json/minecraft/26.3.json").is_file()
-        && folder
-            .join("libraries/net/minecraft/client/26.3/client-26.3.jar")
-            .is_file();
-    official || atlauncher
-}
-
-/// The first known folder that holds Minecraft 26.3, if any.
-fn detect_minecraft_folder() -> Option<PathBuf> {
-    minecraft_folder_candidates()
-        .into_iter()
-        .find(|folder| has_263_files(folder))
-}
-
 fn launcher_directory() -> Result<PathBuf, String> {
     std::env::current_exe()
         .map_err(|error| format!("Could not locate the launcher: {error}"))?
@@ -739,7 +657,7 @@ fn apply(ui: &MainWindow, c: &LauncherConfig) {
 }
 
 fn main() {
-    let (mut config, config_error) = match load_config() {
+    let (config, config_error) = match load_config() {
         Ok(config) => (config, None),
         Err(error) => (LauncherConfig::default(), Some(error)),
     };
@@ -748,28 +666,7 @@ fn main() {
         process::exit(1);
     });
 
-    // Find the 26.3 game files when the saved folder is empty or no longer has them.
-    let mut detected_source = None;
-    if !has_263_files(Path::new(&config.minecraft_source_directory)) {
-        if let Some(found) = detect_minecraft_folder() {
-            config.minecraft_source_directory = found.to_string_lossy().into_owned();
-            detected_source = Some(found);
-            if let Err(error) = save_config(&config) {
-                eprintln!("Could not save the detected Minecraft folder: {error}");
-            }
-        }
-    }
-
     apply(&ui, &config);
-    if let Some(found) = detected_source {
-        ui.set_prepare_status(
-            format!(
-                "Found Minecraft 26.3 in {}. Click PREPARE HORIZON RESOURCES.",
-                found.display()
-            )
-            .into(),
-        );
-    }
     ui.set_active_page(
         ["home", "mods", "settings"][config.start_index.clamp(0, 2) as usize].into(),
     );
@@ -1024,26 +921,6 @@ fn main() {
         }
     });
 
-    ui.on_detect_minecraft_directory({
-        let weak = ui.as_weak();
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            match detect_minecraft_folder() {
-                Some(found) => {
-                    ui.set_minecraft_source_directory(found.display().to_string().into());
-                    ui.invoke_save_settings();
-                    ui.set_prepare_status(
-                        format!("Found Minecraft 26.3 in {}.", found.display()).into(),
-                    );
-                }
-                None => ui.set_prepare_status(
-                    "No Minecraft 26.3 folder found automatically. Use BROWSE… to select your 26.3 folder."
-                        .into(),
-                ),
-            }
-        }
-    });
-
     ui.on_browse_minecraft_directory({
         let weak = ui.as_weak();
         move || {
@@ -1085,14 +962,8 @@ fn main() {
             if ui.get_prepare_busy() {
                 return;
             }
-            let mut source = PathBuf::from(ui.get_minecraft_source_directory().to_string());
+            let source = PathBuf::from(ui.get_minecraft_source_directory().to_string());
             let output = PathBuf::from(ui.get_prepared_resources_directory().to_string());
-            if !has_263_files(&source) {
-                if let Some(found) = detect_minecraft_folder() {
-                    source = found.clone();
-                    ui.set_minecraft_source_directory(found.display().to_string().into());
-                }
-            }
             if source.as_os_str().is_empty() {
                 ui.set_prepare_status("Select the Minecraft Java game folder first.".into());
                 return;
