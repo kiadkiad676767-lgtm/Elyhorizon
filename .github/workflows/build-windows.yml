@@ -4,9 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version, for example 0.2.1'
+        description: 'Three-part version, for example 0.2.1'
         required: true
         type: string
+        default: '0.2.1'
 
 permissions:
   contents: read
@@ -30,7 +31,9 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           $version = $env:INPUT_VERSION
-          if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$') { throw 'bad version' }
+          if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$') {
+            throw "Invalid version '$version'. Enter three numeric parts, such as 0.2.1 (optionally followed by a prerelease suffix)."
+          }
           "version=$version" >> $env:GITHUB_OUTPUT
           "HORIZON_LAUNCHER_VERSION=$version" >> $env:GITHUB_ENV
           "HORIZON_LAUNCHER_TAG=kng-client-v$version" >> $env:GITHUB_ENV
