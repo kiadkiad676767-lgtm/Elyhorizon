@@ -656,6 +656,87 @@ fn apply(ui: &MainWindow, c: &LauncherConfig) {
     set_accent(ui, c.theme_index);
 }
 
+mod install;
+
+fn launch_native_ui(ui: &MainWindow, config: &LauncherConfig) {
+    match NativeClientBackend.launch(config) {
+        Ok(()) => {
+            ui.set_status_message("Native client process started.".into());
+            if config.close_on_launch {
+                let _ = slint::quit_event_loop();
+            }
+        }
+        Err(error) => ui.set_status_message(error.into()),
+    }
+}
+
+fn resources_output_for(source: &Path, wanted: &str) -> PathBuf {
+    let wanted = PathBuf::from(wanted);
+    let usable = !wanted.as_os_str().is_empty()
+        && !wanted.starts_with(source)
+        && wanted != source;
+    if usable {
+        return wanted;
+    }
+    match ProjectDirs::from("com", "KingClient", "KingClient") {
+        Some(proj) => proj.data_dir().join("resources"),
+        None => source.parent().unwrap_or(source).join("resources"),
+    }
+}
+
+fn prepare_then_launch(weak: slint::Weak<MainWindow>, config: LauncherConfig) {
+    let output = PathBuf::from(&config.prepared_resources_directory);
+    if validate_prepared_resources(&output).is_ok() {
+        if let Some(ui) = weak.upgrade() {
+            launch_native_ui(&ui, &config);
+        }
+        return;
+    }
+    if let Some(ui) = weak.upgrade() {
+        ui.set_prepare_busy(true);
+        ui.set_install_busy(true);
+        ui.set_install_can_cancel(false);
+        ui.set_install_progress(0.0);
+        ui.set_install_status("Preparing Horizon resources…".into());
+        ui.set_status_message("Preparing Horizon resources from your downloaded game files…".into());
+    }
+    let source = PathBuf::from(&config.minecraft_source_directory);
+    let weak_thread = weak.clone();
+    let weak_report = weak.clone();
+    let _ = std::thread::Builder::new()
+        .name("horizon-prepare".into())
+        .spawn(move || {
+            let result = prepare_resources(&source, &output, |message| {
+                report_prepare_status(&weak_report, message.clone());
+                if weak_report.upgrade().is_some() {
+                    let weak_ui = weak_report.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_ui.upgrade() {
+                            ui.set_install_status(message.into());
+                        }
+                    });
+                }
+            });
+            let weak_done = weak_thread.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak_done.upgrade() {
+                    ui.set_prepare_busy(false);
+                    ui.set_install_busy(false);
+                    match result {
+                        Ok(()) => {
+                            ui.set_prepare_status("Resources prepared and ready to launch.".into());
+                            launch_native_ui(&ui, &config);
+                        }
+                        Err(error) => {
+                            ui.set_prepare_status(format!("Preparation failed: {error}").into());
+                            ui.set_status_message("Could not prepare Horizon resources.".into());
+                        }
+                    }
+                }
+            });
+        });
+}
+
 fn main() {
     let (config, config_error) = match load_config() {
         Ok(config) => (config, None),
@@ -1161,11 +1242,26 @@ fn main() {
         }
     });
 
+    let install_handle: std::rc::Rc<std::cell::RefCell<Option<install::InstallHandle>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+    ui.on_cancel_install({
+        let slot = install_handle.clone();
+        move || {
+            if let Some(handle) = slot.borrow().as_ref() {
+                handle.cancel();
+            }
+        }
+    });
+
     let weak = ui.as_weak();
     ui.on_launch_requested({
         let weak = weak.clone();
+        let slot = install_handle.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
+                if ui.get_install_busy() {
+                    return;
+                }
                 let mut current = match load_config() {
                     Ok(config) => config,
                     Err(error) => {
@@ -1199,15 +1295,85 @@ fn main() {
                 current.mod_reach = ui.get_mod_reach();
                 current.mod_speed = ui.get_mod_speed();
                 current.mod_clock = ui.get_mod_clock();
-                match NativeClientBackend.launch(&current) {
-                    Ok(()) => {
-                        ui.set_status_message("Native client process started.".into());
-                        if current.close_on_launch {
-                            let _ = slint::quit_event_loop();
-                        }
-                    }
-                    Err(error) => ui.set_status_message(error.into()),
+
+                // Install Minecraft 26.3 into the chosen Java folder, or the King game folder.
+                let source = if current.minecraft_source_directory.trim().is_empty() {
+                    PathBuf::from(&current.game_directory)
+                } else {
+                    PathBuf::from(&current.minecraft_source_directory)
+                };
+                current.minecraft_source_directory = source.to_string_lossy().into_owned();
+                ui.set_minecraft_source_directory(current.minecraft_source_directory.clone().into());
+                let output =
+                    resources_output_for(&source, &current.prepared_resources_directory);
+                current.prepared_resources_directory = output.to_string_lossy().into_owned();
+                ui.set_prepared_resources_directory(
+                    current.prepared_resources_directory.clone().into(),
+                );
+                if let Err(error) = save_config(&current) {
+                    ui.set_status_message(format!("Could not save settings: {error}").into());
+                    return;
                 }
+
+                if install::is_installed(&source) {
+                    prepare_then_launch(weak.clone(), current);
+                    return;
+                }
+
+                ui.set_install_busy(true);
+                ui.set_install_can_cancel(true);
+                ui.set_install_progress(0.0);
+                ui.set_install_status(
+                    format!("Minecraft {} is not installed. Downloading from Mojang…", install::VERSION)
+                        .into(),
+                );
+                ui.set_status_message("Installing Minecraft 26.3 from Mojang…".into());
+
+                let weak_state = weak.clone();
+                let on_state = move |state: install::InstallState| {
+                    let weak = weak_state.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak.upgrade() {
+                            ui.set_install_status(state.message.into());
+                            if let Some(p) = state.progress {
+                                let fraction = if p.bytes_total > 0 {
+                                    p.bytes_done as f32 / p.bytes_total as f32
+                                } else if p.files_total > 0 {
+                                    p.files_done as f32 / p.files_total as f32
+                                } else {
+                                    0.0
+                                };
+                                ui.set_install_progress(fraction.clamp(0.0, 1.0));
+                            }
+                        }
+                    });
+                };
+                let weak_done = weak.clone();
+                let config_done = current.clone();
+                let handle = install::start_install(source, on_state, move |result| {
+                    let weak = weak_done.clone();
+                    let config = config_done.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak.upgrade() {
+                            ui.set_install_busy(false);
+                            ui.set_install_can_cancel(false);
+                            ui.set_install_progress(0.0);
+                            match result {
+                                Ok(()) => {
+                                    ui.set_install_status(
+                                        format!("Minecraft {} is installed.", install::VERSION).into(),
+                                    );
+                                    prepare_then_launch(weak.clone(), config);
+                                }
+                                Err(error) => {
+                                    ui.set_install_status(error.clone().into());
+                                    ui.set_status_message(format!("Install failed: {error}").into());
+                                }
+                            }
+                        }
+                    });
+                });
+                *slot.borrow_mut() = Some(handle);
             }
         }
     });

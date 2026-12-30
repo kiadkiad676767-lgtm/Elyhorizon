@@ -215,6 +215,10 @@ export component MainWindow inherits Window {
     in-out property <string> prepared-resources-directory: "";
     in-out property <bool> prepare-busy: false;
     in-out property <string> prepare-status: "Select your installed Minecraft Java game folder.";
+    in-out property <bool> install-busy: false;
+    in-out property <bool> install-can-cancel: false;
+    in-out property <float> install-progress: 0.0;
+    in-out property <string> install-status: "";
     in-out property <string> server-address: "";
     in-out property <[string]> saved-servers: [];
     in-out property <string> status-message: "Install the native client from Updates to play";
@@ -263,6 +267,7 @@ export component MainWindow inherits Window {
     callback browse-minecraft-directory();
     callback browse-resources-directory();
     callback prepare-resources();
+    callback cancel-install();
 
     Image { width: 100%; height: 100%; source: root.backdrop; image-fit: cover; }
     Rectangle { background: #070a0e.with-alpha(root.active-page == "home" ? root.dim-index * 0.18 : 0.82); }
@@ -296,6 +301,23 @@ export component MainWindow inherits Window {
                 if root.active-page == "home": Rectangle {
                     Text { x: 36px; y: parent.height - 116px; text: "Ready, " + root.player-name + "?"; color: #ffffff; font-size: 46px; font-weight: 900; stroke: #000000aa; stroke-width: 2px; }
                     Text { x: 38px; y: parent.height - 46px; text: root.client-version == "" ? "King Client native runtime" : "King Client native runtime • " + root.client-version; color: #ffffff; font-size: 15px; stroke: #000000aa; stroke-width: 1px; }
+                    if root.install-busy: Rectangle {
+                        x: 36px; y: 36px; width: parent.width - 72px; height: 108px;
+                        background: #0b0e12ee; border-radius: 10px;
+                        VerticalLayout {
+                            padding: 16px; spacing: 10px;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Text { horizontal-stretch: 1; text: root.install-status; color: #ffffff; font-size: 14px; font-weight: 650; overflow: elide; vertical-alignment: center; }
+                                if root.install-can-cancel: SecondaryButton { width: 110px; compact: true; label: "CANCEL"; clicked => { root.cancel-install(); } }
+                            }
+                            Rectangle {
+                                height: 10px; border-radius: 5px; background: #1d232b;
+                                if root.install-progress > 0: Rectangle { width: parent.width * root.install-progress; height: parent.height; border-radius: 5px; background: Theme.accent; }
+                            }
+                            Text { text: root.install-progress > 0 ? "Downloading from Mojang… " + round(root.install-progress * 100) + "%" : "Working…"; color: #c2c9d2; font-size: 12px; }
+                        }
+                    }
                 }
 
                 if root.active-page == "mods": VerticalLayout {
@@ -418,7 +440,7 @@ export component MainWindow inherits Window {
                         SettingField { horizontal-stretch: 1; label: "Java arguments"; value <=> root.jvm-args; }
                     }
                     Text {
-                        text: "Choose your installed Minecraft Java game folder. King prepares Horizon resources locally from those files; it does not download Minecraft.";
+                        text: "King downloads Minecraft 26.3 from Mojang into this folder when you select PLAY, then prepares Horizon resources locally.";
                         color: #929ca8; font-size: 12px;
                     }
                     HorizontalLayout {

@@ -17,6 +17,7 @@ directories = "6.0"
 sha2 = "0.10"
 tempfile = "3"
 ureq = "2.12"
+horizon-mojang-download = { path = "../crates/horizon-mojang-download" }
 
 [build-dependencies]
 winresource = "0.1"
