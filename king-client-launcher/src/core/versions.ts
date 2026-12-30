@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { GameVersion, Loader } from '../shared/types';
 import { LocalizedError } from '../shared/i18n';
-import { fetchJson } from './http';
+import { downloadFile, fetchJson } from './http';
 import type { Rule } from './rules';
 
 const MANIFEST_URL = 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
@@ -132,9 +132,11 @@ export async function getVanillaJson(dataDir: string, id: string): Promise<Versi
       url = entry.url;
       sha1 = entry.sha1;
     }
-    const json = await fetchJson<VersionJson>(url);
-    await mkdir(join(dataDir, 'versions', id), { recursive: true });
-    await writeFile(file, JSON.stringify(json));
+    // Keep Mojang's bytes untouched: horizon-prepare verifies the version file by its
+    // published SHA-1, and re-serialising the JSON changes that digest.
+    await downloadFile({ url, path: file, sha1 });
+    const json = await readCached<VersionJson>(file);
+    if (!json) throw new LocalizedError('error.unknownVersion', { version: id });
     return json;
   } catch (e) {
     const cached = await readCached<VersionJson>(file);
