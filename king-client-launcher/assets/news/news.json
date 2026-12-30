@@ -1,0 +1,62 @@
+[
+  {
+    "id": "king-launcher",
+    "date": "2026-12-30",
+    "tag": "update",
+    "image": "client",
+    "title": {
+      "en": "Welcome to the King Client launcher"
+    },
+    "text": {
+      "en": "A new dark navy and gold launcher for King Client. Pick a version, manage mods and join servers from one place."
+    }
+  },
+  {
+    "id": "cosmetics",
+    "date": "2026-12-29",
+    "tag": "feature",
+    "image": "capes",
+    "title": {
+      "en": "Cosmetics and custom capes"
+    },
+    "text": {
+      "en": "Browse capes, hats, wings and pets in 3D, and upload your own cape. Connect a cosmetics server in Settings to use them in game."
+    }
+  },
+  {
+    "id": "mods",
+    "date": "2026-12-28",
+    "tag": "feature",
+    "image": "hud",
+    "title": {
+      "en": "Mods, resource packs and shaders"
+    },
+    "text": {
+      "en": "Search Modrinth, install mods with dependencies, and manage resource packs and shaders for every version."
+    }
+  },
+  {
+    "id": "versions",
+    "date": "2026-12-27",
+    "tag": "update",
+    "image": "versions",
+    "title": {
+      "en": "Play many Minecraft versions"
+    },
+    "text": {
+      "en": "King Client installs Minecraft and Java automatically and keeps performance mods up to date."
+    }
+  },
+  {
+    "id": "settings",
+    "date": "2026-12-26",
+    "tag": "launcher",
+    "image": "cosmetics",
+    "title": {
+      "en": "Settings and auto updates"
+    },
+    "text": {
+      "en": "Set memory, game window size and launcher behavior. The launcher checks for new versions from the official repository."
+    }
+  }
+]
