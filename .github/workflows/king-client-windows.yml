@@ -22,6 +22,16 @@ on:
         description: 'Launcher version, for example 0.6.26'
         required: true
         type: string
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/king-client-windows.yml'
+      - 'king-client-launcher/**'
+      - 'crates/horizon-prepare/**'
+      - 'crates/horizon-client/**'
+      - 'crates/horizon-game/**'
+      - 'research-lock.json'
+      - 'mods/horizon/src/test/java/**'
 
 permissions:
   contents: read
@@ -50,7 +60,11 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
-          $version = $env:INPUT_VERSION
+          $version = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            $env:INPUT_VERSION
+          } else {
+            (Get-Content king-client-launcher/package.json -Raw | ConvertFrom-Json).version
+          }
           if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$') {
             throw 'Expected a version such as 0.6.26 or 0.6.26-beta.1'
           }
