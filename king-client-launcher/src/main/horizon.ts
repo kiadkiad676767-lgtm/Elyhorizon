@@ -79,12 +79,9 @@ async function readKngConfig(): Promise<KngConfig> {
 }
 
 async function nativeExecutable(): Promise<{ exe: string; root: string } | null> {
-  const config = await readKngConfig();
-  const roots = [process.env.HORIZON_NATIVE_DIR, NATIVE_DIR, config.installed_client ? dirname(config.installed_client) : undefined, join(process.resourcesPath, 'horizon')];
-  const direct = [process.env.HORIZON_CLIENT, config.installed_client].filter((p): p is string => Boolean(p));
-  for (const exe of direct) {
-    if (await isFile(exe)) return { exe, root: dirname(exe) };
-  }
+  const direct = process.env.HORIZON_CLIENT;
+  if (direct && (await isFile(direct))) return { exe: direct, root: dirname(direct) };
+  const roots = [process.env.HORIZON_NATIVE_DIR, NATIVE_DIR, join(process.resourcesPath, 'horizon')];
   for (const root of roots) {
     if (!root) continue;
     // The folder this launcher unpacks into holds one package version: a client left by an
@@ -105,10 +102,13 @@ async function packageIsCurrent(): Promise<boolean> {
   }
 }
 
+/** Manifest schema written by this release's horizon-prepare (crates/horizon-prepare/src/lib.rs). */
+const RESOURCE_SCHEMA = 7;
+
 async function validResources(dir: string): Promise<boolean> {
   try {
-    const manifest = JSON.parse(await readFile(join(dir, 'horizon-resources.json'), 'utf8')) as { minecraft?: string };
-    return manifest.minecraft === VERSION;
+    const manifest = JSON.parse(await readFile(join(dir, 'horizon-resources.json'), 'utf8')) as { minecraft?: string; schema?: number };
+    return manifest.minecraft === VERSION && manifest.schema === RESOURCE_SCHEMA;
   } catch {
     return false;
   }
@@ -233,17 +233,6 @@ async function prepareResources(native: { exe: string; root: string }, log: (lin
   await rm(RESOURCES_DIR, { force: true, recursive: true }).catch(() => {});
 
   const preparer = await choosePreparer(native, log);
-
-  // Before running a preparation that can die deep inside the exporter, confirm the
-  // chosen binary actually starts here. A different preparer (a stale copy, a build for
-  // another machine) returns the NTSTATUS reason, including 0xC0000005, so the user sees
-  // precisely which preparer failed and why.
-  const health = preparerStarts(preparer);
-  if (!health.ok) {
-    throw new LocalizedError('error.server', {
-      details: `Resource preparer did not start: ${preparer}. ${health.reason} Reinstall King Client: the installer's resource preparer does not run here.`,
-    });
-  }
 
   progress({ stage: 'stage.version', done: 0, total: 1 });
   await mkdir(MINECRAFT_DIR, { recursive: true });

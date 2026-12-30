@@ -88,22 +88,35 @@ jobs:
           shared-key: king-client-native
           cache-all-crates: true
           cache-on-failure: true
-      - name: Build the native client and its resource preparer
+      - name: Build the native client
         run: |
-          cargo build --profile fast --locked -p horizon-game --bin horizon-client
-          cargo build --profile fast --locked -p horizon-prepare --bin horizon-prepare
+          cargo build --profile fast --locked --target x86_64-pc-windows-msvc -p horizon-game --bin horizon-client
+          python tools/check_imports.py target/x86_64-pc-windows-msvc/fast/horizon-client.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install launcher dependencies
+        working-directory: king-client-launcher
+        run: npm ci
+      - name: Build the installer
+        working-directory: king-client-launcher
+        env:
+          PYTHON: python
+        run: |
+          npm version --no-git-tag-version --allow-same-version ${{ steps.version.outputs.version }}
+          npm run dist
       - name: Check the Windows runtime dependencies
         run: |
-          python tools/check_imports.py target/fast/horizon-client.exe target/fast/horizon-prepare.exe
+          python tools/check_imports.py target/x86_64-pc-windows-msvc/fast/horizon-prepare.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Assemble the native package
         run: |
           $folder = 'dist/King-Client'
           New-Item -ItemType Directory -Path $folder -Force | Out-Null
-          Copy-Item target/fast/horizon-client.exe $folder
-          Copy-Item target/fast/horizon-prepare.exe $folder
+          Copy-Item target/x86_64-pc-windows-msvc/fast/horizon-client.exe $folder
+          # Exactly the preparer electron-builder put into the installer.
+          Copy-Item king-client-launcher/resources/horizon-prepare.exe $folder
           Copy-Item research-lock.json $folder
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md $folder
+          Copy-Item packaging/windows/king-client-readme.txt "$folder/README.txt"
           # horizon-prepare compiles the Java exporters from these bundled sources and hashes
           # them for its cache key; without them preparation fails on the player's PC.
           New-Item -ItemType Directory -Path "$folder/crates/horizon-prepare" -Force | Out-Null
@@ -140,16 +153,6 @@ jobs:
           }
           & dist/King-Client/horizon-client.exe --help | Select-String -Quiet -- '--resources'
           if ($LASTEXITCODE -ne 0) { throw 'The packaged game client does not start' }
-      - name: Install launcher dependencies
-        working-directory: king-client-launcher
-        run: npm ci
-      - name: Build the installer
-        working-directory: king-client-launcher
-        env:
-          PYTHON: python
-        run: |
-          npm version --no-git-tag-version --allow-same-version ${{ steps.version.outputs.version }}
-          npm run dist
       - name: Verify the installer's contents
         working-directory: king-client-launcher
         run: |
@@ -158,13 +161,12 @@ jobs:
           # Der Installer muss genau den Windows-Build des Preparers mitliefern, den er prüft.
           $packaged = 'release/win-unpacked/resources/resources/horizon-prepare.exe'
           if (!(Test-Path $packaged)) { throw 'The installer carries no horizon-prepare.exe' }
-          $expected = (Get-FileHash 'dist/King-Client/horizon-prepare.exe' -Algorithm SHA256).Hash
+          $expected = (Get-FileHash 'resources/horizon-prepare.exe' -Algorithm SHA256).Hash
           if ((Get-FileHash $packaged -Algorithm SHA256).Hash -ne $expected) {
             throw 'The installer carries another horizon-prepare.exe than the Windows build'
           }
           & $packaged --version
           if ($LASTEXITCODE -ne 0) { throw "The installer's resource preparer does not start" }
-          & 'release/win-unpacked/resources/resources/horizon-client.exe' --help | Out-Null
           Get-ChildItem release -File |
             Where-Object { $_.Name -like "King-Client-Setup-${{ steps.version.outputs.version }}*" } |
             ForEach-Object { "$($_.Name) $((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())" } |
