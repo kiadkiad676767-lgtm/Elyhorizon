@@ -2,10 +2,10 @@
 import { app } from 'electron';
 import AdmZip from 'adm-zip';
 import type { ChildProcess } from 'node:child_process';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, readFile, rm, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { freemem, homedir, totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { LocalizedError } from '../shared/i18n';
@@ -116,6 +116,12 @@ async function ensureNativePackage(log: (line: string) => void, progress: (p: Pr
       await mkdir(dirname(target), { recursive: true });
       await rm(target, { force: true });
       await zip.extractEntryTo(entry, dirname(target), false, true);
+      const extracted = await stat(target).catch(() => null);
+      if (!extracted || extracted.size !== entry.header.size) {
+        throw new LocalizedError('error.server', {
+          details: `Corrupt client package: ${rel} extracted ${extracted?.size ?? 0} of ${entry.header.size} bytes. Delete the horizon folder and try again.`,
+        });
+      }
     }
   }
   await rm(PACKAGE_ZIP, { force: true });
@@ -144,6 +150,8 @@ async function prepareResources(native: { exe: string; root: string }, log: (lin
   const output = RESOURCES_DIR;
   await mkdir(output, { recursive: true });
   const javaHome = join(native.root, 'runtime');
+  const javaExe = join(javaHome, 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
+  const javacExe = join(javaHome, 'bin', process.platform === 'win32' ? 'javac.exe' : 'javac');
   const args = [
     '--prepare',
     '--complete',
@@ -158,32 +166,75 @@ async function prepareResources(native: { exe: string; root: string }, log: (lin
     'json',
   ];
   if (existsSync(javaHome)) args.push('--java-home', javaHome);
+  const prepareLog = join(DATA_DIR, 'horizon', 'prepare.log');
+  const lines: string[] = [];
+  const note = (line: string) => {
+    lines.push(line);
+    if (lines.length > 120) lines.shift();
+  };
+  note(`[kingclient] ${new Date().toISOString()} prepare: ${preparer} ${args.join(' ')}`);
+  note(`[kingclient] memory free/total: ${Math.round(freemem() / 1048576)} / ${Math.round(totalmem() / 1048576)} MB`);
+  if (!existsSync(preparer)) throw new LocalizedError('error.server', { details: `Missing resource preparer: ${preparer}` });
+  if (!(await isFile(javaExe)) || !(await isFile(javacExe))) {
+    const detail = `The bundled Java 25 runtime is incomplete in ${javaHome} (${await isFile(javaExe) ? 'java.exe present' : 'java.exe missing'}, ${await isFile(javacExe) ? 'javac.exe present' : 'javac.exe missing'}). Delete the horizon folder and try again.`;
+    await writeFile(prepareLog, [...lines, detail].join('\n')).catch(() => {});
+    throw new LocalizedError('error.server', { details: detail });
+  }
+  const javaCheck = spawnSync(javaExe, ['-version'], { cwd: native.root, encoding: 'utf8', env: { ...process.env, JAVA_HOME: javaHome } });
+  note(`[java] status ${javaCheck.status ?? 'null'} ${javaCheck.error ? javaCheck.error.message : ''}`);
+  note((javaCheck.stderr || javaCheck.stdout || '').trim());
+  if (javaCheck.error || (javaCheck.status !== 0 && javaCheck.status !== null)) {
+    const reason = javaCheck.error?.message || (javaCheck.stderr || javaCheck.stdout || '').trim() || `exit ${javaCheck.status}`;
+    const detail = `The bundled Java runtime does not start: ${reason}. Delete the horizon folder and try again.`;
+    await writeFile(prepareLog, [...lines, detail].join('\n')).catch(() => {});
+    throw new LocalizedError('error.server', { details: detail });
+  }
   log(`[kingclient] Preparing 26.3 resources from ${MINECRAFT_DIR}…`);
   const child = spawn(preparer, args, {
     cwd: native.root,
-    env: { ...process.env, ...(existsSync(javaHome) ? { JAVA_HOME: javaHome } : {}) },
+    env: { ...process.env, JAVA_HOME: javaHome },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  let preparerError: string | null = null;
+  const preparerErrors: string[] = [];
   if (child.stdout) {
     createInterface({ input: child.stdout }).on('line', (line) => {
+      note(`[stdout] ${line}`);
       try {
         const parsed = JSON.parse(line) as { message?: string; fraction?: number; error?: string };
-        if (parsed.error) preparerError = parsed.error;
-        else if (parsed.message) log(`[prepare] ${parsed.message}`);
+        if (parsed.error) {
+          preparerErrors.push(parsed.error);
+          log(`[prepare] ${parsed.error}`);
+        } else if (parsed.message) log(`[prepare] ${parsed.message}`);
         else if (typeof parsed.fraction === 'number') log(`[prepare] ${Math.round(parsed.fraction * 100)}%`);
       } catch {
         if (line.trim()) log(`[prepare] ${line}`);
       }
     });
   }
-  if (child.stderr) createInterface({ input: child.stderr }).on('line', (line) => line.trim() && log(`[prepare] ${line}`));
+  if (child.stderr) {
+    createInterface({ input: child.stderr }).on('line', (line) => {
+      note(`[stderr] ${line}`);
+      if (line.trim()) log(`[prepare] ${line}`);
+    });
+  }
   const code = await new Promise<number | null>((resolve) => child.on('exit', resolve));
   if (code !== 0 || !(await validResources(output))) {
-    throw new LocalizedError('error.server', { details: preparerError ?? `Resource preparation failed (exit ${code})` });
+    const hex = code === null ? 'null' : `0x${(code >>> 0).toString(16).toUpperCase()}`;
+    const tail = preparerErrors.length ? preparerErrors.join(' | ') : lines.slice(-12).join('\n');
+    const details = `Resource preparation failed (exit ${code ?? 'null'} ${hex}). Preparer: ${preparer}; Java: ${javaExe}; output: ${output}. Log saved to ${prepareLog}. Last output:\n${tail}`;
+    await writeFile(prepareLog, [...lines, details].join('\n')).catch(() => {});
+    log('[prepare] ' + details);
+    throw new LocalizedError('error.server', { details });
   }
+  await writeFile(prepareLog, [...lines, `[kingclient] prepare OK (${code})`].join('\n')).catch(() => {});
   progress({ stage: 'stage.prepare', done: 1, total: 1 });
   return output;
+}
+
+export interface OfflineLaunchOptions {
+  cosmeticsDir: string;
+  skinPath: string | null;
+  skinSlim: boolean;
 }
 
 export async function launchHorizon(
@@ -192,6 +243,7 @@ export async function launchHorizon(
   log: (line: string) => void,
   progress: (p: Progress) => void,
   onLine: (line: string) => void,
+  offline: OfflineLaunchOptions | null = null,
 ): Promise<ChildProcess> {
   const native = await ensureNativePackage(log, progress);
   const resources = await prepareResources(native, log, progress);
@@ -199,10 +251,25 @@ export async function launchHorizon(
   await mkdir(GAME_DIR, { recursive: true });
   const args = ['--game-dir', GAME_DIR, '--resources', resources, '--name', playerName];
   if (server) args.push('--server', server);
-  log(`[kingclient] Starting ${native.exe} (26.3 Rust) with cosmetics API ${apiUrl()}`);
+  const env: NodeJS.ProcessEnv = { ...process.env, HORIZON_COSMETICS: '1' };
+  delete env.HORIZON_COSMETICS_LOCAL;
+  delete env.HORIZON_COSMETICS_API;
+  delete env.HORIZON_OFFLINE_SKIN;
+  delete env.HORIZON_OFFLINE_SKIN_MODEL;
+  if (offline) {
+    env.HORIZON_COSMETICS_LOCAL = offline.cosmeticsDir;
+    if (offline.skinPath) {
+      env.HORIZON_OFFLINE_SKIN = offline.skinPath;
+      env.HORIZON_OFFLINE_SKIN_MODEL = offline.skinSlim ? 'slim' : 'classic';
+    }
+    log(`[kingclient] Starting ${native.exe} (26.3 Rust) with offline cosmetics ${offline.cosmeticsDir}`);
+  } else {
+    env.HORIZON_COSMETICS_API = apiUrl();
+    log(`[kingclient] Starting ${native.exe} (26.3 Rust) with cosmetics API ${apiUrl()}`);
+  }
   const child = spawn(native.exe, args, {
     cwd: GAME_DIR,
-    env: { ...process.env, HORIZON_COSMETICS: '1', HORIZON_COSMETICS_API: apiUrl() },
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   for (const stream of [child.stdout, child.stderr]) {

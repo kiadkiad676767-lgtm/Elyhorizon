@@ -75,6 +75,7 @@ const ICON = {
   head: 'M4 17h16|M7 17V9a5 5 0 0 1 10 0v8|M3 20h18',
   aura: 'M12 2l2.2 5.8L20 10l-5.8 2.2L12 18l-2.2-5.8L4 10l5.8-2.2z|M19 17l1 2.5L22.5 20 20 21l-1 2.5-1-2.5L15.5 20 18 19.5z',
   emote: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18|M8.5 9.5v.01|M15.5 9.5v.01|M8 14c1.2 1.5 2.5 2.2 4 2.2s2.8-.7 4-2.2',
+  lock: 'M7 11V8a5 5 0 0 1 10 0v3|M5 11h14v10H5z',
 };
 
 let lang: Lang = 'en';
@@ -439,8 +440,16 @@ $('console-clear').addEventListener('click', () => {
 });
 
 // ---------- Accounts ----------
+let pendingOfflineId: string | null = null;
+
 function currentAccount() {
   return accounts?.accounts.find((a) => a.id === accounts.selectedId);
+}
+
+function renderSkinActions(): void {
+  const actions = $('skin-actions');
+  if (!actions) return;
+  actions.hidden = currentAccount()?.type !== 'offline';
 }
 
 function renderAccounts(): void {
@@ -469,6 +478,15 @@ function renderAccounts(): void {
         remove,
       );
       row.addEventListener('click', async () => {
+        if (a.type === 'offline' && a.hasPassword && a.id !== accounts.selectedId) {
+          pendingOfflineId = a.id;
+          $('offline-login-hint').textContent = t('account.unlockHint', { name: a.name });
+          $<HTMLFormElement>('offline-login-form').hidden = false;
+          $<HTMLInputElement>('offline-login-password').value = '';
+          $<HTMLInputElement>('offline-login-password').focus();
+          showError($('account-error'), null);
+          return;
+        }
         accounts = await ez.selectAccount(a.id);
         renderAccounts();
         accountChanged();
@@ -477,9 +495,12 @@ function renderAccounts(): void {
     }),
   );
   $('offline-form').hidden = !accounts.offlineAllowed;
+  renderSkinActions();
 }
 
 function openAccountModal(): void {
+  pendingOfflineId = null;
+  $('offline-login-form').hidden = true;
   showError($('account-error'), null);
   $('account-modal').hidden = false;
 }
@@ -510,12 +531,68 @@ $('ms-login').addEventListener('click', async () => {
 $('offline-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   try {
-    accounts = await ez.addOffline($<HTMLInputElement>('offline-name').value.trim());
+    accounts = await ez.addOffline(
+      $<HTMLInputElement>('offline-name').value.trim(),
+      $<HTMLInputElement>('offline-password').value,
+    );
     $<HTMLInputElement>('offline-name').value = '';
+    $<HTMLInputElement>('offline-password').value = '';
+    $('offline-login-form').hidden = true;
+    pendingOfflineId = null;
     renderAccounts();
     accountChanged();
   } catch (err) {
     showError($('account-error'), err);
+  }
+});
+
+$('offline-login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!pendingOfflineId) return;
+  try {
+    accounts = await ez.selectAccount(pendingOfflineId, $<HTMLInputElement>('offline-login-password').value);
+    $<HTMLInputElement>('offline-login-password').value = '';
+    $('offline-login-form').hidden = true;
+    pendingOfflineId = null;
+    renderAccounts();
+    accountChanged();
+    $('account-modal').hidden = true;
+  } catch (err) {
+    showError($('account-error'), err);
+  }
+});
+
+$('skin-change').addEventListener('click', async () => {
+  try {
+    const skin = await ez.pickOfflineSkin();
+    if (!skin) return;
+    skinVersion++;
+    await refreshCosmetics();
+    toast(t('cosmetics.skinSet'));
+  } catch (err) {
+    showError($('cosmetics-error'), err);
+  }
+});
+$('skin-reset').addEventListener('click', async () => {
+  try {
+    await ez.clearOfflineSkin();
+    skinVersion++;
+    await refreshCosmetics();
+    toast(t('cosmetics.skinReset'));
+  } catch (err) {
+    showError($('cosmetics-error'), err);
+  }
+});
+
+$('redeem-button').addEventListener('click', async () => {
+  const input = $<HTMLInputElement>('redeem-code');
+  try {
+    cosmetics = await ez.redeem(input.value.trim());
+    input.value = '';
+    renderCosmetics();
+    toast(t('cosmetics.redeemed'));
+  } catch (err) {
+    showError($('cosmetics-error'), err);
   }
 });
 
@@ -937,6 +1014,7 @@ function renderCosmetics(): void {
   if (!cosmetics) return;
   const state = cosmetics;
   renderCategoryTabs();
+  renderSkinActions();
   showError($('cosmetics-error'), state.error);
   renderWearing();
   const query = $<HTMLInputElement>('cosmetic-search').value.trim().toLowerCase();
@@ -944,29 +1022,40 @@ function renderCosmetics(): void {
   const card = (item: Cosmetic | null) => {
     const id = item?.id ?? null;
     const thumb = h('div', { className: 'thumb' });
-    if (item) {
+    if (item && item.textureUrl) {
       const img = h('img', { alt: '', loading: 'lazy' });
       thumb.append(img);
       thumbnail(item, img);
     } else {
       thumb.append(h('div', { className: 'none' }));
     }
+    if (item?.locked) {
+      thumb.append(h('span', { className: 'lock-badge', textContent: '🔒' }));
+    }
     const rarityLabel = item?.custom ? t('cosmetics.custom') : null;
+    const unlockText = item?.locked && item.unlocksAt
+      ? t('cosmetics.unlocksAt', { date: new Date(item.unlocksAt).toLocaleDateString(lang, { year: 'numeric', month: 'short', day: 'numeric' }) })
+      : item?.locked ? t('cosmetics.notOwned') : null;
     const el = h(
       'button',
       {
         type: 'button',
-        className: `cosmetic-card ${item?.custom ? 'custom' : (item?.rarity ?? '')}${equippedId === id ? ' equipped' : ''}`,
+        className: `cosmetic-card ${item?.custom ? 'custom' : (item?.rarity ?? '')}${item?.locked ? ' locked' : ''}${equippedId === id ? ' equipped' : ''}`,
       },
       thumb,
       h('span', { className: 'cosmetic-name', textContent: item ? cosmeticName(item) : t('cosmetics.none') }),
       rarityLabel ? h('span', { className: 'rarity', textContent: rarityLabel }) : null,
+      unlockText ? h('span', { className: 'unlock-text', textContent: unlockText }) : null,
       item?.custom ? customCapeActions() : null,
     );
     const slot = slotTab;
     el.addEventListener('mouseenter', () => void showOn(preview, slot, id));
     el.addEventListener('mouseleave', () => void showOn(preview, slot, cosmetics?.equipped[slot] ?? null));
     el.addEventListener('click', async () => {
+      if (item && !item.owned) {
+        showError($('cosmetics-error'), unlockText ?? t('cosmetics.notOwned'));
+        return;
+      }
       try {
         cosmetics = await ez.equip(slot, id);
         renderCosmetics();

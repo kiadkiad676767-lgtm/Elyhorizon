@@ -9,13 +9,13 @@ import { LAUNCHER_VERSION } from '../core/http';
 import { instanceDir, openInstance } from '../core/instances';
 import { search, shadersSupported } from '../core/modrinth';
 import { accountsState, addOffline, loginMicrosoft, removeAccount, selectAccount } from './accounts';
-import { cosmeticModel, cosmeticsState, equip, news, removeCustomCape, uploadCape } from './cosmetics';
+import { cosmeticModel, cosmeticsState, equip, news, redeem, removeCustomCape, uploadCape } from './cosmetics';
 import { runDevTest } from './devtest';
 import { gameState, getVersions, killGame, play, versionInfo } from './game';
 import { panoramaImages } from './panorama';
 import { serverList } from './servers';
 import { checkForUpdates, installUpdate, startUpdater, updaterState } from './updater';
-import { currentSkin } from './skin';
+import { clearOfflineSkin, currentSkin, saveOfflineSkin } from './skin';
 import { DATA_DIR, DEFAULT_API_URL, DEV_MODE, getSettings, saveSettings } from './store';
 
 let win: BrowserWindow | null = null;
@@ -131,10 +131,20 @@ function registerIpc(): void {
 
   handle('accounts', () => accountsState());
   handle('accounts:microsoft', () => loginMicrosoft(mainWindow()));
-  handle('accounts:offline', (name: string) => addOffline(name));
-  handle('accounts:select', (id: string) => selectAccount(id));
+  handle('accounts:offline', (name: string, password: string) => addOffline(name, password));
+  handle('accounts:select', (id: string, password?: string) => selectAccount(id, password));
   handle('accounts:remove', (id: string) => removeAccount(id));
   handle('skin', () => currentSkin());
+  handle('skin:pick', async () => {
+    const result = await dialog.showOpenDialog(mainWindow(), {
+      properties: ['openFile'],
+      filters: [{ name: translate(getSettings().language, 'cosmetics.skinFiles'), extensions: ['png'] }],
+    });
+    const file = result.filePaths[0];
+    if (result.canceled || !file) return null;
+    return saveOfflineSkin(file);
+  });
+  handle('skin:clear', () => clearOfflineSkin());
 
   handle('play', (version: string, server?: string) => {
     saveSettings({ lastVersion: version });
@@ -164,6 +174,7 @@ function registerIpc(): void {
   handle('cosmetics', () => cosmeticsState());
   handle('cosmetics:model', (id: string) => cosmeticModel(id));
   handle('cosmetics:equip', (slot: CosmeticSlot, id: string | null) => equip(slot, id));
+  handle('cosmetics:redeem', (code: string) => redeem(code));
   handle('cosmetics:pick-image', () => pickImage());
   handle('cosmetics:upload-cape', (png: Uint8Array) => uploadCape(Buffer.from(png)));
   handle('cosmetics:remove-cape', () => removeCustomCape());

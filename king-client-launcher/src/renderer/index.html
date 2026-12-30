@@ -140,6 +140,10 @@
             <canvas id="preview-canvas"></canvas>
             <div class="preview-footer">
               <div class="wearing" id="wearing"></div>
+              <div class="skin-actions" id="skin-actions" hidden>
+                <button type="button" class="secondary" id="skin-change" data-i18n="cosmetics.changeSkin"></button>
+                <button type="button" class="secondary" id="skin-reset" data-i18n="cosmetics.resetSkin"></button>
+              </div>
               <span class="muted drag-hint" data-i18n="cosmetics.dragHint"></span>
             </div>
           </div>
@@ -282,7 +286,15 @@
           <p class="muted" data-i18n="account.offlineHint"></p>
           <div class="offline-row">
             <input type="text" id="offline-name" data-i18n-placeholder="account.namePlaceholder" maxlength="16" />
+            <input type="password" id="offline-password" data-i18n-placeholder="account.passwordPlaceholder" maxlength="64" autocomplete="new-password" />
             <button type="submit" class="secondary" data-i18n="account.add"></button>
+          </div>
+        </form>
+        <form class="offline-form" id="offline-login-form" hidden>
+          <p class="muted" id="offline-login-hint"></p>
+          <div class="offline-row">
+            <input type="password" id="offline-login-password" data-i18n-placeholder="account.passwordPlaceholder" maxlength="64" autocomplete="current-password" />
+            <button type="submit" class="secondary" data-i18n="account.unlock"></button>
           </div>
         </form>
         <p class="error" id="account-error" hidden></p>

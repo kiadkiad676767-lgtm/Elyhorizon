@@ -6,7 +6,9 @@ import { LocalizedError } from '../shared/i18n';
 import type { GameState, GameVersion, Progress } from '../shared/types';
 import { instanceDir, openInstance } from '../core/instances';
 import { selectedAccount } from './accounts';
-import { launchHorizon } from './horizon';
+import { launchHorizon, type OfflineLaunchOptions } from './horizon';
+import { offlineCosmeticsDir } from './cosmetics';
+import { offlineSkinFile } from './skin';
 import { DATA_DIR, getSettings } from './store';
 
 let versionsCache: GameVersion[] | null = null;
@@ -55,7 +57,13 @@ export async function play(version: string, win: BrowserWindow, server: string |
     const account = selectedAccount();
     if (!account) throw new LocalizedError('error.notLoggedIn');
     if (version !== '26.3') throw new LocalizedError('error.unknownVersion', { version });
-    child = await launchHorizon(account.name, server, log, progress, log);
+    let offline: OfflineLaunchOptions | null = null;
+    if (account.type === 'offline') {
+      const dir = await offlineCosmeticsDir(account);
+      const skin = await offlineSkinFile(account);
+      offline = { cosmeticsDir: dir, skinPath: skin?.path ?? null, skinSlim: !!skin?.slim };
+    }
+    child = await launchHorizon(account.name, server, log, progress, log, offline);
   } finally {
     starting = false;
     progress(null);
@@ -79,7 +87,7 @@ export async function play(version: string, win: BrowserWindow, server: string |
   };
   // Java ließ sich gar nicht starten: dann kommt oft kein "exit" – Launcher trotzdem wieder zeigen
   proc.on('error', (e) => {
-    log(`[kingclient] Could not start Java: ${e.message}`);
+    log(`[kingclient] Could not start the game: ${e.message}`);
     finished(null, true);
   });
   proc.on('exit', (code) => finished(code, code !== 0 && code !== null && !killedByUser));

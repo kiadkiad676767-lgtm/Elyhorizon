@@ -1,11 +1,13 @@
-// Skin des angemeldeten Spielers für die 3D-Vorschau im Launcher.
+// Skin des angemeldeten Spielers für die 3D-Vorschau im Launcher und das Spiel.
 import AdmZip from 'adm-zip';
 import { readdirSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { LocalizedError } from '../shared/i18n';
 import type { SkinInfo } from '../shared/types';
 import { fetchJson, USER_AGENT } from '../core/http';
 import { selectedAccount } from './accounts';
-import { DATA_DIR } from './store';
+import { DATA_DIR, getAccountsFile, saveAccountsFile, type StoredAccount } from './store';
 
 const cache = new Map<string, SkinInfo>();
 
@@ -44,8 +46,27 @@ function defaultSkin(): SkinInfo {
   return { dataUrl: null, slim: false };
 }
 
+/** Prüft, ob die Datei ein Skin-PNG mit 64×64 oder 64×32 Pixeln ist. */
+export function isSkinPng(bytes: Buffer): boolean {
+  if (bytes.length < 24 || bytes.length > 2 * 1024 * 1024) return false;
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (!bytes.subarray(0, 8).equals(signature)) return false;
+  if (bytes.toString('ascii', 12, 16) !== 'IHDR') return false;
+  const width = bytes.readUInt32BE(16);
+  const height = bytes.readUInt32BE(20);
+  return width === 64 && (height === 64 || height === 32);
+}
+
+function offlineInfo(account: StoredAccount): SkinInfo {
+  if (account.offlineSkinPng) {
+    return { dataUrl: `data:image/png;base64,${account.offlineSkinPng}`, slim: !!account.offlineSkinSlim };
+  }
+  return defaultSkin();
+}
+
 export async function currentSkin(): Promise<SkinInfo> {
   const account = selectedAccount();
+  if (account?.type === 'offline') return offlineInfo(account);
   const key = account ? `${account.type}:${account.uuid}` : 'none';
   const cached = cache.get(key);
   if (cached) return cached;
@@ -55,4 +76,45 @@ export async function currentSkin(): Promise<SkinInfo> {
   info ??= defaultSkin();
   if (info.dataUrl) cache.set(key, info);
   return info;
+}
+
+/** Speichert ein Skin-PNG für den gewählten Offline-Account. */
+export async function saveOfflineSkin(filePath: string): Promise<SkinInfo> {
+  const account = selectedAccount();
+  if (!account || account.type !== 'offline') throw new LocalizedError('error.notLoggedIn');
+  const bytes = await readFile(filePath);
+  if (!isSkinPng(bytes)) throw new LocalizedError('error.invalidSkin');
+  const png = bytes.toString('base64');
+  saveAccountsFile((file) => {
+    const target = file.accounts.find((a) => a.id === account.id);
+    if (target) {
+      target.offlineSkinPng = png;
+      target.offlineSkinSlim = false;
+    }
+  });
+  return offlineInfo(getAccountsFile().accounts.find((a) => a.id === account.id) ?? account);
+}
+
+export async function clearOfflineSkin(): Promise<SkinInfo> {
+  const account = selectedAccount();
+  if (account?.type === 'offline') {
+    saveAccountsFile((file) => {
+      const target = file.accounts.find((a) => a.id === account.id);
+      if (target) {
+        delete target.offlineSkinPng;
+        delete target.offlineSkinSlim;
+      }
+    });
+  }
+  return currentSkin();
+}
+
+/** Schreibt das Offline-Skin-PNG in eine Datei für HORIZON_OFFLINE_SKIN. */
+export async function offlineSkinFile(account: StoredAccount): Promise<{ path: string; slim: boolean } | null> {
+  if (!account.offlineSkinPng) return null;
+  const dir = join(DATA_DIR, 'horizon', 'offline-skins');
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, `${account.id}.png`);
+  await writeFile(path, Buffer.from(account.offlineSkinPng, 'base64'));
+  return { path, slim: !!account.offlineSkinSlim };
 }

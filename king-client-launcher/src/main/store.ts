@@ -79,6 +79,16 @@ export interface StoredAccount {
   mcAccessToken?: string;
   mcExpiresAt?: number;
   xuid?: string;
+  /** Offline account: salted password hash. */
+  passwordSalt?: string;
+  passwordHash?: string;
+  /** Offline account: saved skin PNG (base64) and arm model. */
+  offlineSkinPng?: string;
+  offlineSkinSlim?: boolean;
+  /** Offline account: equipped Worker cosmetics stored on this PC. */
+  offlineEquipped?: Record<string, string | null>;
+  /** Offline account: key returned by /v1/auth/offline for this name. */
+  offlineWorkerKey?: string;
 }
 
 interface AccountsFile {

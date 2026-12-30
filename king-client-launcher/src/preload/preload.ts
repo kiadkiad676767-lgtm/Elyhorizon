@@ -13,10 +13,12 @@ const api: EzApi = {
 
   accounts: () => invoke('accounts'),
   loginMicrosoft: () => invoke('accounts:microsoft'),
-  addOffline: (name) => invoke('accounts:offline', name),
-  selectAccount: (id) => invoke('accounts:select', id),
+  addOffline: (name, password) => invoke('accounts:offline', name, password),
+  selectAccount: (id, password) => invoke('accounts:select', id, password),
   removeAccount: (id) => invoke('accounts:remove', id),
   skin: () => invoke('skin'),
+  pickOfflineSkin: () => invoke('skin:pick'),
+  clearOfflineSkin: () => invoke('skin:clear'),
 
   play: (version, server) => invoke('play', version, server),
   servers: () => invoke('servers'),
@@ -35,6 +37,7 @@ const api: EzApi = {
   cosmetics: () => invoke('cosmetics'),
   cosmeticModel: (id) => invoke('cosmetics:model', id),
   equip: (slot, id) => invoke('cosmetics:equip', slot, id),
+  redeem: (code) => invoke('cosmetics:redeem', code),
   pickImage: () => invoke('cosmetics:pick-image'),
   uploadCape: (png) => invoke('cosmetics:upload-cape', png),
   removeCustomCape: () => invoke('cosmetics:remove-cape'),

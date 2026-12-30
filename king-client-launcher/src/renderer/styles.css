@@ -2215,3 +2215,15 @@ html.no-animations *, html.no-animations *::before, html.no-animations *::after 
 
 .nav-item[hidden] { display: none; }
 #page-mods { display: none !important; }
+
+.skin-actions { display: flex; gap: 6px; margin-bottom: 6px; }
+.skin-actions[hidden] { display: none; }
+.skin-actions button { padding: 5px 10px; font-size: 12px; }
+.offline-row input[type="password"] { min-width: 0; }
+
+.redeem-row { display: flex; gap: 8px; margin: 10px 0; }
+.redeem-row input { flex: 1; min-width: 0; }
+.cosmetic-card.locked { opacity: 0.62; }
+.cosmetic-card .lock-badge { position: absolute; top: 8px; left: 8px; font-size: 15px; }
+.cosmetic-card .unlock-text { font-size: 10px; color: #f1c96a; }
+.cosmetic-card .thumb { position: relative; }

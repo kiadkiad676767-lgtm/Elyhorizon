@@ -1,6 +1,6 @@
-// Connection to the King Client cosmetics Worker (Horizon /v1 API).
-// The Minecraft access token goes to Mojang's session server only; the Worker gets its own session.
-import { readFile } from 'node:fs/promises';
+// Connection to the King Client cosmetics Worker.
+// Premium accounts use the Minecraft v2 challenge; offline accounts use /v1/auth/offline and a saved key.
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { LocalizedError, translate, type Lang } from '../shared/i18n';
 import type { Cosmetic, CosmeticSlot, CosmeticsState, Equipment, NewsItem, Rarity } from '../shared/types';
@@ -8,46 +8,22 @@ import { fetchJson, HttpError, postJson } from '../core/http';
 import { joinSession } from '../core/microsoft';
 import { deriveServerId } from '../core/workerAuth';
 import { selectedAccount, validMinecraftToken } from './accounts';
-import { apiUrl as api, getAccountsFile, getSettings, type StoredAccount } from './store';
+import { apiUrl as api, DATA_DIR, getAccountsFile, getSettings, saveAccountsFile, type StoredAccount } from './store';
 
 const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) => translate(getSettings().language, key, params);
 const SLOTS: CosmeticSlot[] = ['head', 'back', 'aura', 'emote'];
-const ALL_SLOTS: CosmeticSlot[] = ['head', 'back', 'aura', 'emote', 'cape', 'hat', 'face', 'wings', 'pet'];
-const NOTHING: Equipment = { head: null, back: null, aura: null, emote: null, cape: null, hat: null, face: null, wings: null, pet: null };
 
-interface WorkerEntry {
-  id: string;
-  hash: string;
-  slot: string;
-  names?: Record<string, string>;
-}
-
-interface WorkerCatalogue {
-  items?: WorkerEntry[];
-}
-
-interface WorkerItem {
-  format?: number;
+interface UnlockEntry {
   id: string;
   slot: string;
-  bone?: string;
-  parts?: WorkerPart[];
-  animations?: WorkerAnimation[];
-  names?: Record<string, string>;
-  texture?: { png?: string; width?: number; height?: number };
-}
-
-interface WorkerCube {
-  origin: [number, number, number];
-  size: [number, number, number];
-  uv: [number, number];
-  inflate?: number;
-  mirror?: boolean;
+  name?: string;
+  unlocked?: boolean;
+  unlocks_at?: string | null;
 }
 
 interface WorkerPart {
   name?: string;
-  cubes?: WorkerCube[];
+  cubes?: { origin: [number, number, number]; size: [number, number, number]; uv: [number, number]; inflate?: number; mirror?: boolean }[];
   children?: WorkerPart[];
 }
 
@@ -60,13 +36,27 @@ interface WorkerAnimation {
   phase?: number;
 }
 
+interface WorkerItem {
+  format?: number;
+  id: string;
+  slot: string;
+  bone?: string;
+  names?: Record<string, string>;
+  parts?: WorkerPart[];
+  animations?: WorkerAnimation[];
+  texture?: { png?: string; width?: number; height?: number };
+}
+
+interface MeResponse {
+  owned?: string[];
+  equipped?: Record<string, unknown>;
+  emotes?: string[];
+}
+
 interface ModelPart {
   name?: string;
-  pivot?: [number, number, number];
-  rotation?: [number, number, number];
   cubes?: { from: [number, number, number]; size: [number, number, number]; uv: [number, number]; inflate?: number; mirror?: boolean }[];
   animation?: { type: 'flap' | 'spin' | 'bob' | 'sway'; axis?: 'x' | 'y' | 'z'; amplitude?: number; speed?: number; phase?: number };
-  emissive?: boolean;
   children?: ModelPart[];
 }
 
@@ -78,8 +68,9 @@ interface ModelJson {
 }
 
 interface CachedItem {
-  entry: WorkerEntry;
-  raw: WorkerItem;
+  entry: UnlockEntry;
+  /** null when /v1/items/<id> returned 404 or an unreadable answer: the card keeps a placeholder. */
+  raw: WorkerItem | null;
   model: ModelJson | null;
   textureUrl: string;
   names: Partial<Record<Lang, string>>;
@@ -88,6 +79,7 @@ interface CachedItem {
 /** Worker sessions per account and Worker address, kept in memory until the launcher closes. */
 const sessions = new Map<string, { token: string; expiresAt: number }>();
 const itemCaches = new Map<string, Map<string, CachedItem>>();
+const unlockCaches = new Map<string, Map<string, UnlockEntry>>();
 
 function cacheFor(base: string): Map<string, CachedItem> {
   let cache = itemCaches.get(base);
@@ -105,12 +97,13 @@ function pngSize(bytes: Buffer): { width: number; height: number } {
   return { width: 64, height: 64 };
 }
 
-function convertNames(names: Record<string, string> | undefined): Partial<Record<Lang, string>> {
+function convertNames(names: Record<string, string> | undefined, fallback?: string): Partial<Record<Lang, string>> {
   const out: Partial<Record<Lang, string>> = {};
   for (const [key, value] of Object.entries(names ?? {})) {
     const short = key.split(/[_-]/)[0].toLowerCase() as Lang;
     if (['en', 'de', 'fr', 'es', 'tr', 'ru'].includes(short) && !out[short]) out[short] = value;
   }
+  if (!out.en && fallback) out.en = fallback;
   return out;
 }
 
@@ -157,68 +150,135 @@ function convertModel(item: WorkerItem, texture: { width: number; height: number
   };
 }
 
-async function loadItem(base: string, entry: WorkerEntry): Promise<CachedItem | null> {
+async function loadItem(base: string, entry: UnlockEntry): Promise<CachedItem> {
   const cache = cacheFor(base);
   const cached = cache.get(entry.id);
-  if (cached && cached.entry.hash === entry.hash) return cached;
+  if (cached) return cached;
+
+  let raw: WorkerItem | null = null;
   try {
-    const raw = await fetchJson<WorkerItem>(`${base}/v1/items/${encodeURIComponent(entry.id)}?hash=${encodeURIComponent(entry.hash)}`);
+    raw = await fetchJson<WorkerItem>(`${base}/v1/items/${encodeURIComponent(entry.id)}`);
+  } catch {
+    // 404: the catalogue keeps the item and the UI shows a placeholder.
+    raw = null;
+  }
+  let textureUrl = '';
+  let model: ModelJson | null = null;
+  const names = convertNames(raw?.names, entry.name);
+  if (raw) {
     const png = raw.texture?.png ?? '';
     const bytes = Buffer.from(png, 'base64');
     const size = raw.texture?.width && raw.texture?.height ? { width: raw.texture.width, height: raw.texture.height } : pngSize(bytes);
-    const textureUrl = png ? `data:image/png;base64,${png}` : '';
+    textureUrl = png ? `data:image/png;base64,${png}` : '';
     const attach = raw.bone === 'head' || entry.slot === 'head' ? 'head' : 'body';
-    const slot = SLOTS.find((s) => s === entry.slot) ?? null;
-    const model = slot && slot !== 'emote' && raw.parts?.length ? convertModel(raw, size, attach) : null;
-    const item: CachedItem = {
-      entry,
-      raw,
-      model,
-      textureUrl,
-      names: convertNames(raw.names ?? entry.names),
-    };
-    cache.set(entry.id, item);
-    return item;
-  } catch {
-    return null;
+    if (entry.slot !== 'emote' && textureUrl && raw.parts?.length) model = convertModel(raw, size, attach);
   }
+  const item: CachedItem = { entry, raw, model, textureUrl, names };
+  cache.set(entry.id, item);
+  return item;
+}
+
+async function fetchUnlocks(base: string): Promise<UnlockEntry[]> {
+  const raw = await fetchJson<UnlockEntry[] | { items?: UnlockEntry[] }>(`${base}/unlocks`);
+  const list = Array.isArray(raw) ? raw : raw?.items ?? [];
+  return list.filter((e) => e && typeof e.id === 'string' && SLOTS.includes(e.slot as CosmeticSlot));
+}
+
+function parseEquipped(value: unknown): Equipment {
+  const equipped: Equipment = { head: null, back: null, aura: null, emote: null, cape: null, hat: null, face: null, wings: null, pet: null };
+  if (!value || typeof value !== 'object') return equipped;
+  for (const slot of SLOTS) {
+    const id = (value as Record<string, unknown>)[slot];
+    if (typeof id === 'string' && id) equipped[slot] = id;
+  }
+  return equipped;
+}
+
+function httpDetails(e: unknown): string {
+  if (e instanceof HttpError) {
+    try {
+      const parsed = JSON.parse(e.body) as { error?: string; message?: string; detail?: string };
+      return parsed.error ?? parsed.message ?? parsed.detail ?? (e.body.trim() || `HTTP ${e.status}`);
+    } catch {
+      return e.body.trim() || `HTTP ${e.status}`;
+    }
+  }
+  return e instanceof Error ? e.message : String(e);
+}
+
+function failure(e: unknown): LocalizedError {
+  if (e instanceof LocalizedError) return e;
+  return new LocalizedError('error.server', { details: httpDetails(e) });
 }
 
 /**
- * Session at the Worker. The Minecraft token goes only to Mojang: the Worker hands out a nonce,
- * we join Mojang's session server with the v2 server hash, and the Worker asks Mojang who joined.
+ * Session at the Worker.
+ * Premium (Microsoft) accounts use the v2 challenge; the Minecraft token goes only to Mojang.
+ * Offline accounts use POST /v1/auth/offline: first {name} (returns a key), then {name, key}.
  */
 export async function cosmeticsSession(account: StoredAccount): Promise<string> {
-  const key = `${account.id}@${api()}`;
+  const base = api();
+  const key = `${account.id}@${base}`;
   const cached = sessions.get(key);
   if (cached && cached.expiresAt - Date.now() > 60_000) return cached.token;
-  const accessToken = await validMinecraftToken(account);
-  const fresh = getAccountsFile().accounts.find((a) => a.id === account.id) ?? account;
-  const start = await postJson<{ nonce?: string; v?: number; server_id?: string }>(`${api()}/v1/auth/start`, {});
-  let serverId: string | null = null;
-  let finishBody: Record<string, unknown>;
-  if (start.nonce && start.v === 2) {
-    serverId = deriveServerId(start.nonce);
-    if (!serverId) throw new LocalizedError('error.server', { details: 'invalid challenge' });
-    finishBody = { nonce: start.nonce, name: fresh.name, v: 2 };
-  } else if (start.server_id) {
-    serverId = start.server_id;
-    finishBody = { name: fresh.name, server_id: start.server_id, v: 1 };
+
+  let token: string;
+  let expiresIn: number;
+  if (account.type === 'offline') {
+    const fresh = getAccountsFile().accounts.find((a) => a.id === account.id) ?? account;
+    let savedKey = fresh.offlineWorkerKey;
+    let res: { session?: string; key?: string; expires_in?: number };
+    try {
+      res = await postJson<{ session?: string; key?: string; expires_in?: number }>(
+        `${base}/v1/auth/offline`,
+        savedKey ? { name: fresh.name, key: savedKey } : { name: fresh.name },
+      );
+    } catch (e) {
+      if (e instanceof HttpError && (e.status === 401 || e.status === 403)) {
+        throw new LocalizedError('error.offlineWorker');
+      }
+      throw e;
+    }
+    if (!res.session) throw new LocalizedError('error.offlineWorker');
+    if (res.key && res.key !== savedKey) {
+      savedKey = res.key;
+      saveAccountsFile((file) => {
+        const target = file.accounts.find((a) => a.id === account.id);
+        if (target) target.offlineWorkerKey = res.key;
+      });
+    }
+    token = res.session;
+    expiresIn = res.expires_in ?? 3600;
   } else {
-    throw new LocalizedError('error.server', { details: 'unsupported sign-in' });
+    const accessToken = await validMinecraftToken(account);
+    const fresh = getAccountsFile().accounts.find((a) => a.id === account.id) ?? account;
+    const start = await postJson<{ nonce?: string; v?: number; server_id?: string }>(`${base}/v1/auth/start`, {});
+    let serverId: string | null = null;
+    let finishBody: Record<string, unknown>;
+    if (start.nonce && start.v === 2) {
+      serverId = deriveServerId(start.nonce);
+      if (!serverId) throw new LocalizedError('error.server', { details: 'invalid challenge' });
+      finishBody = { nonce: start.nonce, name: fresh.name, v: 2 };
+    } else if (start.server_id) {
+      serverId = start.server_id;
+      finishBody = { name: fresh.name, server_id: start.server_id, v: 1 };
+    } else {
+      throw new LocalizedError('error.server', { details: 'unsupported sign-in' });
+    }
+    // Only Mojang receives the Minecraft access token.
+    await joinSession(accessToken, fresh.uuid, serverId);
+    const finish = await postJson<{ session: string; expires_in?: number }>(`${base}/v1/auth/finish`, finishBody);
+    token = finish.session;
+    expiresIn = finish.expires_in ?? 3600;
   }
-  // Only Mojang receives the Minecraft access token.
-  await joinSession(accessToken, fresh.uuid, serverId);
-  const finish = await postJson<{ session: string; expires_in?: number }>(`${api()}/v1/auth/finish`, finishBody);
-  const session = { token: finish.session, expiresAt: Date.now() + (finish.expires_in ?? 3600) * 1000 };
+  const session = { token, expiresAt: Date.now() + expiresIn * 1000 };
   sessions.set(key, session);
-  return session.token;
+  return token;
 }
 
 async function workerFetch<T>(method: string, path: string, body?: unknown, retry = true): Promise<T> {
   const account = selectedAccount();
   if (!account) throw new LocalizedError('cosmetics.loginRequired');
-  if (account.type !== 'microsoft') throw new LocalizedError('cosmetics.microsoftOnly');
   const token = await cosmeticsSession(account);
   const url = `${api()}${path}`;
   try {
@@ -239,33 +299,35 @@ async function workerFetch<T>(method: string, path: string, body?: unknown, retr
   }
 }
 
-function emptyEquipped(): Equipment {
-  return { ...NOTHING };
-}
-
-function parseEquipped(value: unknown): Equipment {
-  const equipped = emptyEquipped();
-  if (!value || typeof value !== 'object') return equipped;
-  for (const slot of SLOTS) {
-    const id = (value as Record<string, unknown>)[slot];
-    if (typeof id === 'string' && id) equipped[slot] = id;
-  }
-  return equipped;
-}
-
 export async function cosmeticsState(): Promise<CosmeticsState> {
   const base = api();
-  if (!base) return { online: false, catalog: [], equipped: emptyEquipped(), customCape: null, error: t('cosmetics.noServer') };
+  if (!base) return { online: false, catalog: [], equipped: parseEquipped(null), customCape: null, error: t('cosmetics.noServer'), owned: [] };
 
-  let entries: WorkerEntry[];
+  let entries: UnlockEntry[];
   try {
-    const list = await fetchJson<WorkerCatalogue>(`${base}/v1/catalogue`);
-    entries = (list.items ?? []).filter((e) => e && typeof e.id === 'string' && SLOTS.includes(e.slot as CosmeticSlot));
+    entries = await fetchUnlocks(base);
+    unlockCaches.set(base, new Map(entries.map((e) => [e.id, e])));
   } catch {
-    return { online: false, catalog: [], equipped: emptyEquipped(), customCape: null, error: t('cosmetics.offline') };
+    return { online: false, catalog: [], equipped: parseEquipped(null), customCape: null, error: t('cosmetics.offline'), owned: [] };
   }
 
-  const loaded = (await Promise.all(entries.map((e) => loadItem(base, e)))).filter((x): x is CachedItem => x !== null);
+  const loaded = await Promise.all(entries.map((e) => loadItem(base, e)));
+  let owned: string[] = [];
+  let equipped = parseEquipped(null);
+  let error: string | null = null;
+  const account = selectedAccount();
+  if (!account) {
+    error = t('cosmetics.loginRequired');
+  } else {
+    try {
+      const me = await workerFetch<MeResponse>('GET', '/v1/me');
+      owned = Array.isArray(me.owned) ? me.owned.filter((x): x is string => typeof x === 'string') : [];
+      equipped = parseEquipped(me.equipped);
+    } catch (e) {
+      error = e instanceof LocalizedError ? translate(getSettings().language, e.key, e.params) : t('error.server', { details: httpDetails(e) });
+    }
+  }
+  const ownedSet = new Set(owned);
   const catalog: Cosmetic[] = loaded.map((item) => ({
     id: item.entry.id,
     type: item.entry.slot as CosmeticSlot,
@@ -274,57 +336,70 @@ export async function cosmeticsState(): Promise<CosmeticsState> {
     textureUrl: item.textureUrl,
     modelUrl: item.model ? 'horizon' : null,
     thumbnailUrl: null,
+    locked: !ownedSet.has(item.entry.id),
+    unlocksAt: item.entry.unlocks_at ?? null,
+    owned: ownedSet.has(item.entry.id),
   }));
-
-  const account = selectedAccount();
-  if (!account) return { online: true, catalog, equipped: emptyEquipped(), customCape: null, error: t('cosmetics.loginRequired') };
-  if (account.type !== 'microsoft') {
-    return { online: true, catalog, equipped: emptyEquipped(), customCape: null, error: t('cosmetics.microsoftOnly') };
-  }
-
-  try {
-    const me = await workerFetch<Record<string, unknown>>('GET', '/v1/me');
-    const rawEquipped = me.equipped ?? me;
-    return { online: true, catalog, equipped: parseEquipped(rawEquipped), customCape: null, error: null };
-  } catch (e) {
-    if (e instanceof HttpError && e.status === 401) {
-      return { online: true, catalog, equipped: emptyEquipped(), customCape: null, error: t('cosmetics.loginRequired') };
-    }
-    const details = e instanceof Error ? e.message : String(e);
-    return { online: true, catalog, equipped: emptyEquipped(), customCape: null, error: t('error.server', { details }) };
-  }
+  return { online: true, catalog, equipped, customCape: null, error, owned };
 }
 
-/** 3D model of an item, already converted from the Worker's Horizon format. */
+/** 3D model of an item, converted from the Worker's Horizon format. */
 export async function cosmeticModel(id: string): Promise<unknown> {
   if (!/^[a-z0-9_]+$/.test(id)) throw new Error('invalid id');
-  const item = cacheFor(api()).get(id);
-  if (item?.model) return item.model;
-  // The catalogue call normally fills this cache; if not, ask for the catalogue once more.
-  await cosmeticsState();
-  const fresh = cacheFor(api()).get(id);
-  if (!fresh?.model) throw new Error('model not found');
-  return fresh.model;
+  const base = api();
+  const cache = cacheFor(base);
+  let item = cache.get(id);
+  if (!item?.model) {
+    await cosmeticsState();
+    item = cache.get(id);
+  }
+  if (!item) {
+    const entry: UnlockEntry = { id, slot: unlockCaches.get(base)?.get(id)?.slot ?? 'head' };
+    item = await loadItem(base, entry);
+  }
+  if (!item.model) throw new Error('model not found');
+  return item.model;
 }
 
 export async function equip(slot: CosmeticSlot, id: string | null): Promise<CosmeticsState> {
   if (!SLOTS.includes(slot)) throw new LocalizedError('error.server', { details: `unknown slot ${slot}` });
-  try {
-    await workerFetch('PUT', '/v1/equipped', { slot, item: id });
-  } catch (e) {
-    if (e instanceof HttpError) {
-      let details = e.body || String(e.status);
-      try {
-        const parsed = JSON.parse(e.body) as { error?: string; message?: string };
-        details = parsed.error ?? parsed.message ?? details;
-      } catch {
-        // plain text error body
-      }
-      throw new LocalizedError('error.server', { details });
+  if (slot === 'emote') {
+    if (id === null) return cosmeticsState();
+    try {
+      await workerFetch('POST', '/v1/emote', { emote: id });
+    } catch (e) {
+      throw failure(e);
     }
-    throw e;
+    const state = await cosmeticsState();
+    state.equipped.emote = id;
+    return state;
+  }
+  try {
+    await workerFetch('POST', '/v1/equipped', { slot, item: id });
+  } catch (e) {
+    throw failure(e);
   }
   return cosmeticsState();
+}
+
+/** Redeems a code for the signed-in (premium or offline) account. */
+export async function redeem(code: string): Promise<CosmeticsState> {
+  const trimmed = code.trim();
+  if (!trimmed) throw new LocalizedError('error.invalidCode');
+  const account = selectedAccount();
+  if (!account) throw new LocalizedError('cosmetics.loginRequired');
+  try {
+    await workerFetch('POST', '/redeem', { code: trimmed });
+  } catch (e) {
+    if (e instanceof HttpError && [400, 404, 409, 410, 422].includes(e.status)) throw new LocalizedError('error.invalidCode');
+    throw failure(e);
+  }
+  return cosmeticsState();
+}
+
+/** Items other players wear: POST /v1/worn {"players"}. */
+export async function worn(players: string[]): Promise<unknown> {
+  return postJson(`${api()}/v1/worn`, { players });
 }
 
 /** The Worker has no custom cape upload; kept for the existing IPC surface. */
@@ -336,7 +411,54 @@ export async function removeCustomCape(): Promise<CosmeticsState> {
   return cosmeticsState();
 }
 
-export { ALL_SLOTS };
+/**
+ * Writes the offline account's equipped Worker items as item JSON files for HORIZON_COSMETICS_LOCAL.
+ * The game's local mode reads this folder without a game login; cosmetics come from the Worker.
+ */
+export async function offlineCosmeticsDir(account: StoredAccount): Promise<string> {
+  const base = api();
+  let equipped = parseEquipped(account.offlineEquipped);
+  let owned: string[] = [];
+  try {
+    const me = await workerFetch<MeResponse>('GET', '/v1/me');
+    equipped = parseEquipped(me.equipped);
+    owned = Array.isArray(me.owned) ? me.owned.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    // Keep the game startable with the last locally saved choice when the Worker is unreachable.
+  }
+  const cache = cacheFor(base);
+  let entries = unlockCaches.get(base);
+  if (!entries?.size) {
+    try {
+      const list = await fetchUnlocks(base);
+      entries = new Map(list.map((e) => [e.id, e]));
+      unlockCaches.set(base, entries);
+    } catch {
+      entries = new Map();
+    }
+  }
+  const ids = new Set<string>();
+  for (const slot of SLOTS) {
+    const id = equipped[slot];
+    if (id) ids.add(id);
+  }
+  for (const id of owned) {
+    if (entries.get(id)?.slot === 'emote') ids.add(id);
+  }
+  const rawById = new Map<string, WorkerItem>();
+  for (const id of ids) {
+    let item = cache.get(id);
+    if (!item) item = await loadItem(base, entries.get(id) ?? { id, slot: 'head' });
+    if (item.raw) rawById.set(id, item.raw);
+  }
+  const dir = join(DATA_DIR, 'horizon', 'offline-cosmetics', account.id);
+  await rm(dir, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true });
+  for (const [id, raw] of rawById) {
+    await writeFile(join(dir, `${id}.json`), JSON.stringify(raw));
+  }
+  return dir;
+}
 
 /** News items shipped with the launcher (the Worker does not serve news). */
 export async function news(): Promise<NewsItem[]> {

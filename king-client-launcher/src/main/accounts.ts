@@ -1,6 +1,6 @@
 // Account-Verwaltung: Microsoft-Login im eigenen Fenster, Token-Erneuerung, Offline-Accounts.
 import { BrowserWindow, session } from 'electron';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { LocalizedError, translate } from '../shared/i18n';
 import type { AccountsState } from '../shared/types';
 import type { LaunchAccount } from '../core/launch';
@@ -20,7 +20,7 @@ import { DEV_MODE, getAccountsFile, getSettings, protect, saveAccountsFile, unpr
 export function accountsState(): AccountsState {
   const file = getAccountsFile();
   return {
-    accounts: file.accounts.map(({ id, type, name, uuid }) => ({ id, type, name, uuid })),
+    accounts: file.accounts.map(({ id, type, name, uuid, passwordHash }) => ({ id, type, name, uuid, hasPassword: type === 'microsoft' || !!passwordHash })),
     selectedId: file.selectedId,
     offlineAllowed: true,
   };
@@ -96,20 +96,57 @@ export async function loginMicrosoft(parent: BrowserWindow): Promise<AccountsSta
   return accountsState();
 }
 
-export function addOffline(name: string): AccountsState {
+function hashPassword(password: string, salt: string): string {
+  return scryptSync(password, Buffer.from(salt, 'hex'), 32).toString('hex');
+}
+
+export function addOffline(name: string, password: string): AccountsState {
   if (!/^[A-Za-z0-9_]{3,16}$/.test(name)) throw new LocalizedError('error.invalidName');
+  if (typeof password !== 'string' || password.length < 4 || password.length > 64) throw new LocalizedError('error.invalidPassword');
+  let outcome = 'ok';
   saveAccountsFile((file) => {
+    if (file.accounts.some((a) => a.type === 'offline' && a.name.toLowerCase() === name.toLowerCase())) {
+      outcome = 'taken';
+      return;
+    }
     const id = randomUUID();
-    file.accounts.push({ id, type: 'offline', name, uuid: offlineUuid(name) });
+    const passwordSalt = randomBytes(16).toString('hex');
+    file.accounts.push({
+      id,
+      type: 'offline',
+      name,
+      uuid: offlineUuid(name),
+      passwordSalt,
+      passwordHash: hashPassword(password, passwordSalt),
+    });
     file.selectedId = id;
   });
+  if (outcome === 'taken') throw new LocalizedError('error.nameTaken');
   return accountsState();
 }
 
-export function selectAccount(id: string): AccountsState {
+export function selectAccount(id: string, password?: string): AccountsState {
+  let failure: string | null = null;
   saveAccountsFile((file) => {
-    if (file.accounts.some((a) => a.id === id)) file.selectedId = id;
+    const account = file.accounts.find((a) => a.id === id);
+    if (!account) {
+      failure = 'missing';
+      return;
+    }
+    if (account.type === 'offline' && account.passwordHash) {
+      const candidate = typeof password === 'string' ? password : '';
+      const salt = account.passwordSalt ?? '';
+      const expected = Buffer.from(account.passwordHash, 'hex');
+      const actual = Buffer.from(hashPassword(candidate, salt), 'hex');
+      if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
+        failure = 'wrong';
+        return;
+      }
+    }
+    file.selectedId = id;
   });
+  if (failure === 'wrong') throw new LocalizedError('error.wrongPassword');
+  if (failure === 'missing') throw new LocalizedError('error.notLoggedIn');
   return accountsState();
 }
 

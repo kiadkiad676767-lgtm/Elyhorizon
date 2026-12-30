@@ -35,6 +35,8 @@ export interface AccountInfo {
   type: 'microsoft' | 'offline';
   name: string;
   uuid: string;
+  /** Offline accounts made before passwords existed have no password yet. */
+  hasPassword: boolean;
 }
 
 export interface AccountsState {
@@ -111,6 +113,11 @@ export interface Cosmetic {
   modelUrl: string | null;
   /** selbst hochgeladenes Cape des Spielers */
   custom?: boolean;
+  /** not in /v1/me owned: cannot be equipped */
+  locked: boolean;
+  /** ISO date from /unlocks, or null */
+  unlocksAt: string | null;
+  owned: boolean;
 }
 
 export type Equipment = Record<CosmeticSlot, string | null>;
@@ -123,6 +130,8 @@ export interface CosmeticsState {
   customCape: string | null;
   /** Grund (schon übersetzt), warum man gerade nichts auswählen kann. */
   error: string | null;
+  /** IDs from /v1/me owned: the usable items */
+  owned: string[];
 }
 
 export interface SkinInfo {
@@ -179,10 +188,13 @@ export interface EzApi {
 
   accounts(): Promise<AccountsState>;
   loginMicrosoft(): Promise<AccountsState>;
-  addOffline(name: string): Promise<AccountsState>;
-  selectAccount(id: string): Promise<AccountsState>;
+  addOffline(name: string, password: string): Promise<AccountsState>;
+  selectAccount(id: string, password?: string): Promise<AccountsState>;
   removeAccount(id: string): Promise<AccountsState>;
   skin(): Promise<SkinInfo>;
+  /** Offline account: pick and save a 64x64 or 64x32 PNG skin. */
+  pickOfflineSkin(): Promise<SkinInfo | null>;
+  clearOfflineSkin(): Promise<SkinInfo>;
 
   play(version: string, server?: string): Promise<void>;
   servers(): Promise<ServerInfo[]>;
@@ -203,6 +215,7 @@ export interface EzApi {
   cosmetics(): Promise<CosmeticsState>;
   cosmeticModel(id: string): Promise<unknown>;
   equip(slot: CosmeticSlot, id: string | null): Promise<CosmeticsState>;
+  redeem(code: string): Promise<CosmeticsState>;
   /** Bild auswählen (Dateidialog) → data:-URL oder null bei Abbruch */
   pickImage(): Promise<string | null>;
   /** fertiges Cape-PNG hochladen und anziehen */
