@@ -244,6 +244,12 @@ const en = {
   'settings.animationsDesc': 'Turn off all launcher animations and effects.',
   'settings.animationsOn': 'On',
   'settings.animationsOff': 'Off',
+  'cosmetics.tabHead': 'Hats',
+  'cosmetics.tabAura': 'Auras',
+  'cosmetics.tabEmote': 'Emotes',
+  'version.rust': 'Rust',
+  'stage.native': 'Downloading King Client',
+  'stage.prepare': 'Preparing game files',
 } as const;
 
 export default en;

@@ -245,6 +245,12 @@ const ru: Dictionary = {
   'settings.animationsDesc': 'Отключить все анимации и эффекты лаунчера.',
   'settings.animationsOn': 'Вкл',
   'settings.animationsOff': 'Выкл',
+  'cosmetics.tabHead': 'Шляпы',
+  'cosmetics.tabAura': 'Ауры',
+  'cosmetics.tabEmote': 'Эмоции',
+  'version.rust': 'Rust',
+  'stage.native': 'Загрузка King Client',
+  'stage.prepare': 'Подготовка файлов игры',
 };
 
 export default ru;

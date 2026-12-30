@@ -245,6 +245,12 @@ const es: Dictionary = {
   'settings.animationsDesc': 'Desactivar todas las animaciones y efectos del launcher.',
   'settings.animationsOn': 'Activadas',
   'settings.animationsOff': 'Desactivadas',
+  'cosmetics.tabHead': 'Sombreros',
+  'cosmetics.tabAura': 'Auras',
+  'cosmetics.tabEmote': 'Emotes',
+  'version.rust': 'Rust',
+  'stage.native': 'Descargando King Client',
+  'stage.prepare': 'Preparando los archivos del juego',
 };
 
 export default es;

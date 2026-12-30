@@ -1,6 +1,6 @@
 // Einstiegspunkt des Launchers: Fenster erstellen und die Oberfläche mit dem Kern verbinden.
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
-import { readFile, stat } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, stat } from 'node:fs/promises';
 import os from 'node:os';
 import { join } from 'node:path';
 import { LocalizedError, translate } from '../shared/i18n';
@@ -20,6 +20,23 @@ import { DATA_DIR, DEFAULT_API_URL, DEV_MODE, getSettings, saveSettings } from '
 
 let win: BrowserWindow | null = null;
 
+function startupLog(message: string): void {
+  const line = `[${new Date().toISOString()}] ${message}\n`;
+  try {
+    const file = join(app.getPath('userData'), 'startup.log');
+    void mkdir(app.getPath('userData'), { recursive: true }).then(() => appendFile(file, line)).catch(() => {});
+  } catch {
+    // logging must never stop the launcher
+  }
+}
+
+function showWindow(): void {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
 function createWindow(): void {
   win = new BrowserWindow({
     width: 1180,
@@ -38,14 +55,27 @@ function createWindow(): void {
       sandbox: true,
     },
   });
-  win.once('ready-to-show', () => win?.show());
+  win.once('ready-to-show', showWindow);
+  win.on('closed', () => {
+    win = null;
+  });
   // Links (z. B. zu Modrinth) im normalen Browser öffnen, nicht im Launcher
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) void shell.openExternal(url);
     return { action: 'deny' };
   });
+  win.webContents.on('did-fail-load', (_event, code, description) => {
+    startupLog(`Renderer failed to load: ${code} ${description}`);
+    showWindow();
+  });
   if (DEV_MODE && process.env.KINGCLIENT_SCREENSHOTS) void runDevTest(win, process.env.KINGCLIENT_SCREENSHOTS);
-  void win.loadFile(join(__dirname, '..', 'renderer', 'index.html'));
+  // Show the window even if the renderer paints slowly or a GPU/WebGL problem hides ready-to-show.
+  win.webContents.once('did-finish-load', () => setTimeout(showWindow, 400));
+  setTimeout(showWindow, 2500);
+  void win.loadFile(join(__dirname, '..', 'renderer', 'index.html')).catch((e) => {
+    startupLog(`loadFile failed: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
+    showWindow();
+  });
 }
 
 function mainWindow(): BrowserWindow {
@@ -160,15 +190,28 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (win) {
-      win.show();
-      win.focus();
-    }
+    if (!win) createWindow();
+    else showWindow();
   });
-  void app.whenReady().then(() => {
-    registerIpc();
-    startUpdater();
-    createWindow();
+  process.on('uncaughtException', (error) => {
+    startupLog(`Uncaught error: ${error.stack ?? error.message}`);
+    if (win && !win.isDestroyed()) showWindow();
   });
+  process.on('unhandledRejection', (reason) => {
+    startupLog(`Unhandled rejection: ${reason instanceof Error ? reason.stack ?? reason.message : String(reason)}`);
+  });
+  void app
+    .whenReady()
+    .then(() => {
+      startupLog('App ready');
+      registerIpc();
+      startUpdater();
+      createWindow();
+    })
+    .catch((error) => {
+      startupLog(`Startup failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+      dialog.showErrorBox('King Client', error instanceof Error ? error.message : String(error));
+      app.quit();
+    });
   app.on('window-all-closed', () => app.quit());
 }

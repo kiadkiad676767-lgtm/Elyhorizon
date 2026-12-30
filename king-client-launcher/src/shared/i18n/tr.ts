@@ -245,6 +245,12 @@ const tr: Dictionary = {
   'settings.animationsDesc': 'Başlatıcıdaki tüm animasyonları ve efektleri kapat.',
   'settings.animationsOn': 'Açık',
   'settings.animationsOff': 'Kapalı',
+  'cosmetics.tabHead': 'Şapkalar',
+  'cosmetics.tabAura': 'Auralar',
+  'cosmetics.tabEmote': 'Emotes',
+  'version.rust': 'Rust',
+  'stage.native': 'King Client indiriliyor',
+  'stage.prepare': 'Oyun dosyaları hazırlanıyor',
 };
 
 export default tr;

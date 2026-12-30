@@ -95,7 +95,7 @@ export interface InstalledItem {
   iconUrl: string | null;
 }
 
-export type CosmeticSlot = 'cape' | 'hat' | 'face' | 'back' | 'wings' | 'pet';
+export type CosmeticSlot = 'head' | 'back' | 'aura' | 'emote' | 'cape' | 'hat' | 'face' | 'wings' | 'pet';
 export type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
 
 export interface Cosmetic {

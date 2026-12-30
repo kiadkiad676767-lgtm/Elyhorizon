@@ -2,15 +2,12 @@
 import type { BrowserWindow } from 'electron';
 import type { ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { LocalizedError, minecraftLang } from '../shared/i18n';
+import { LocalizedError } from '../shared/i18n';
 import type { GameState, GameVersion, Progress } from '../shared/types';
-import { installVersion } from '../core/install';
-import { kingclientJava, kingclientVersions, instanceDir, openInstance, writeDefaultOptions } from '../core/instances';
-import { launchGame } from '../core/launch';
-import { listGameVersions } from '../core/versions';
-import { launchAccount, selectedAccount } from './accounts';
-import { cosmeticsSession } from './cosmetics';
-import { apiUrl, CLIENT_MODS_DIR, DATA_DIR, getAccountsFile, getSettings } from './store';
+import { instanceDir, openInstance } from '../core/instances';
+import { selectedAccount } from './accounts';
+import { launchHorizon } from './horizon';
+import { DATA_DIR, getSettings } from './store';
 
 let versionsCache: GameVersion[] | null = null;
 let child: ChildProcess | null = null;
@@ -20,7 +17,8 @@ let state: GameState = { running: false };
 const lastLines: string[] = [];
 
 export async function getVersions(): Promise<GameVersion[]> {
-  versionsCache ??= await listGameVersions(DATA_DIR, await kingclientVersions(CLIENT_MODS_DIR));
+  // King Client 26.3 is the native Rust client; only this version is offered.
+  versionsCache ??= [{ id: '26.3', releaseTime: '2026-06-17T00:00:00+00:00', loader: null, kingclient: true }];
   return versionsCache;
 }
 
@@ -54,42 +52,16 @@ export async function play(version: string, win: BrowserWindow, server: string |
   };
 
   try {
-    const info = await versionInfo(version);
-    const account = await launchAccount();
-    const minJava = info.kingclient ? await kingclientJava(CLIENT_MODS_DIR, version) : 0;
-    const install = await installVersion(DATA_DIR, version, info.loader, progress, minJava);
-
-    progress({ stage: 'stage.mods', done: 0, total: 1 });
-    await openInstance(DATA_DIR, version, info.loader).syncPack(CLIENT_MODS_DIR, log);
-
-    progress({ stage: 'stage.starting', done: 1, total: 1 });
-    const settings = getSettings();
-    await writeDefaultOptions(instanceDir(DATA_DIR, version), minecraftLang(settings.language, info.releaseTime));
-    // Damit man auch im Spiel Cosmetics anziehen kann – ohne dass die Mod den Minecraft-Token weitergeben muss.
-    // Ist der Cosmetics-Server gerade nicht erreichbar, startet das Spiel trotzdem.
-    const selected = selectedAccount();
-    const cosmetics = selected?.type === 'microsoft' && apiUrl() ? await cosmeticsSession(selected).catch(() => null) : null;
-    lastLines.length = 0;
-    child = await launchGame({
-      install,
-      gameDir: instanceDir(DATA_DIR, version),
-      account,
-      clientId: getAccountsFile().clientId,
-      memoryMb: settings.memoryMb,
-      width: settings.gameWidth,
-      height: settings.gameHeight,
-      systemProperties: { 'kingclient.api': apiUrl(), ...(cosmetics ? { 'kingclient.session': cosmetics } : {}) },
-      joinServer: server,
-    });
+    const account = selectedAccount();
+    if (!account) throw new LocalizedError('error.notLoggedIn');
+    if (version !== '26.3') throw new LocalizedError('error.unknownVersion', { version });
+    child = await launchHorizon(account.name, server, log, progress, log);
   } finally {
     starting = false;
     progress(null);
   }
 
   const proc = child;
-  for (const stream of [proc.stdout, proc.stderr]) {
-    if (stream) createInterface({ input: stream }).on('line', log);
-  }
 
   state = { running: true, version };
   send('game-state', state);

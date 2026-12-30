@@ -119,9 +119,20 @@ async function readCached<T>(file: string): Promise<T | null> {
 export async function getVanillaJson(dataDir: string, id: string): Promise<VersionJson> {
   const file = join(dataDir, 'versions', id, `${id}.json`);
   try {
-    const entry = (await getManifest(dataDir)).versions.find((v) => v.id === id);
-    if (!entry) throw new LocalizedError('error.unknownVersion', { version: id });
-    const json = await fetchJson<VersionJson>(entry.url);
+    let url: string | undefined;
+    let sha1: string | undefined;
+    // The native client's research-lock pins the 26.3 version file (Mojang republished 26.3).
+    const lock = await readCached<{ minecraft?: { manifest_sha1?: string } }>(join(dataDir, 'research-lock.json'));
+    if (id === '26.3' && lock?.minecraft?.manifest_sha1) {
+      sha1 = lock.minecraft.manifest_sha1;
+      url = `https://piston-meta.mojang.com/v1/packages/${sha1}/${id}.json`;
+    } else {
+      const entry = (await getManifest(dataDir)).versions.find((v) => v.id === id);
+      if (!entry) throw new LocalizedError('error.unknownVersion', { version: id });
+      url = entry.url;
+      sha1 = entry.sha1;
+    }
+    const json = await fetchJson<VersionJson>(url);
     await mkdir(join(dataDir, 'versions', id), { recursive: true });
     await writeFile(file, JSON.stringify(json));
     return json;

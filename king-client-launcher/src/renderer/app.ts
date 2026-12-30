@@ -72,6 +72,9 @@ const ICON = {
   pet: 'M6 10a2 2 0 1 0 0-4a2 2 0 0 0 0 4|M18 10a2 2 0 1 0 0-4a2 2 0 0 0 0 4|M9 6a2 2 0 1 0 0-4a2 2 0 0 0 0 4|M15 6a2 2 0 1 0 0-4a2 2 0 0 0 0 4|M12 11c-4 0-6 4-6 7 0 2 2 3 6 3s6-1 6-3c0-3-2-7-6-7z',
   plus: 'M12 5v14|M5 12h14',
   edit: 'M4 20h4L19 9l-4-4L4 16z|M13 7l4 4',
+  head: 'M4 17h16|M7 17V9a5 5 0 0 1 10 0v8|M3 20h18',
+  aura: 'M12 2l2.2 5.8L20 10l-5.8 2.2L12 18l-2.2-5.8L4 10l5.8-2.2z|M19 17l1 2.5L22.5 20 20 21l-1 2.5-1-2.5L15.5 20 18 19.5z',
+  emote: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18|M8.5 9.5v.01|M15.5 9.5v.01|M8 14c1.2 1.5 2.5 2.2 4 2.2s2.8-.7 4-2.2',
 };
 
 let lang: Lang = 'en';
@@ -224,17 +227,14 @@ const modsVersionPicker = new Dropdown($('mods-version-picker'), { align: 'right
 
 /** Nur Versionen, für die es die kingclient-Mod gibt – dort funktioniert alles (HUD, Menü, Cosmetics …). */
 function supportedVersions(): GameVersion[] {
-  return versions.filter((v) => v.kingclient);
+  return versions.filter((v) => v.id === '26.3');
 }
 
 function versionOption(v: GameVersion): DropdownOption {
-  const newest = v.id === supportedVersions()[0]?.id;
   return {
     value: v.id,
     label: v.id,
-    badge: newest ? '★' : undefined,
-    // 1.8.9 ist die klassische PvP-Version, die übrigen alten laufen über Legacy Fabric
-    hint: v.id === '1.8.9' ? 'PvP' : v.loader === 'legacy-fabric' ? 'Legacy' : 'Fabric',
+    hint: t('version.rust'),
   };
 }
 
@@ -802,16 +802,19 @@ $('open-instance').addEventListener('click', () => ez.openFolder('instance', mod
 
 // ---------- Cosmetics ----------
 const SLOT_LABEL: Record<CosmeticSlot, I18nKey> = {
+  head: 'cosmetics.tabHead',
+  back: 'cosmetics.tabBack',
+  aura: 'cosmetics.tabAura',
+  emote: 'cosmetics.tabEmote',
   cape: 'cosmetics.tabCape',
   hat: 'cosmetics.tabHat',
   face: 'cosmetics.tabFace',
-  back: 'cosmetics.tabBack',
   wings: 'cosmetics.tabWings',
   pet: 'cosmetics.tabPet',
 };
 
 let cosmetics: CosmeticsState | null = null;
-let slotTab: CosmeticSlot = 'cape';
+let slotTab: CosmeticSlot = 'head';
 let preview: PlayerPreview | null = null;
 let homePreview: PlayerPreview | null = null;
 let skinVersion = 0;
@@ -898,8 +901,10 @@ function thumbnail(c: Cosmetic, img: HTMLImageElement): void {
 
 function renderCategoryTabs(): void {
   const tabs = $('cosmetic-tabs');
+  const slots = SLOTS.filter((slot) => (cosmetics?.catalog.filter((c) => c.type === slot).length ?? 0) > 0);
+  if (slots.length && !slots.includes(slotTab)) slotTab = slots[0];
   tabs.replaceChildren(
-    ...SLOTS.map((slot) => {
+    ...slots.map((slot) => {
       const count = cosmetics?.catalog.filter((c) => c.type === slot).length ?? 0;
       const b = h(
         'button',
@@ -946,7 +951,7 @@ function renderCosmetics(): void {
     } else {
       thumb.append(h('div', { className: 'none' }));
     }
-    const rarityLabel = item?.custom ? t('cosmetics.custom') : item ? t(`rarity.${item.rarity}` as I18nKey) : null;
+    const rarityLabel = item?.custom ? t('cosmetics.custom') : null;
     const el = h(
       'button',
       {
@@ -979,8 +984,7 @@ function renderCosmetics(): void {
     .filter((c) => c.type === slotTab)
     .filter((c) => !query || cosmeticName(c).toLowerCase().includes(query))
     .sort((a, b) => rarityOrder[a.rarity] - rarityOrder[b.rarity]);
-  const upload = slotTab === 'cape' && !query ? [uploadCard()] : [];
-  $('cosmetic-grid').replaceChildren(...(state.online ? [card(null), ...upload, ...items.map(card)] : []));
+  $('cosmetic-grid').replaceChildren(...(state.online ? [card(null), ...items.map(card)] : []));
 }
 
 /** Karte "Cape hochladen" – öffnet den Cape-Editor. */

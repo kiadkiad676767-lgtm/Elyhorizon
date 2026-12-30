@@ -245,6 +245,12 @@ const de: Dictionary = {
   'settings.animationsDesc': 'Alle Animationen und Effekte des Launchers ausschalten.',
   'settings.animationsOn': 'An',
   'settings.animationsOff': 'Aus',
+  'cosmetics.tabHead': 'Hüte',
+  'cosmetics.tabAura': 'Auren',
+  'cosmetics.tabEmote': 'Emotes',
+  'version.rust': 'Rust',
+  'stage.native': 'King Client wird geladen',
+  'stage.prepare': 'Spieldateien werden vorbereitet',
 };
 
 export default de;

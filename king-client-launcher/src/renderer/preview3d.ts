@@ -3,9 +3,9 @@ import * as THREE from 'three';
 import type { CosmeticSlot, SkinInfo } from '../shared/types';
 import { animate, buildCape, buildModel, buildPlayer, normalizeSkin, pixelTexture, type AnimatedPart, type ModelJson, type PlayerParts } from './mcmodel.js';
 
-export const SLOTS: CosmeticSlot[] = ['cape', 'hat', 'face', 'back', 'wings', 'pet'];
+export const SLOTS: CosmeticSlot[] = ['head', 'back', 'aura', 'emote'];
 /** Diese Cosmetics sieht man besser von hinten. */
-export const BACK_SLOTS: CosmeticSlot[] = ['cape', 'back', 'wings'];
+export const BACK_SLOTS: CosmeticSlot[] = ['back'];
 
 const loader = new THREE.TextureLoader();
 loader.setCrossOrigin('anonymous');
@@ -162,7 +162,7 @@ export class PlayerPreview {
 
   private attach(slot: CosmeticSlot, group: THREE.Object3D): void {
     if (!this.player) return;
-    (slot === 'hat' || slot === 'face' ? this.player.head : this.player.body).add(group);
+    (slot === 'hat' || slot === 'face' || slot === 'head' ? this.player.head : this.player.body).add(group);
   }
 
   private clear(slot: CosmeticSlot): void {
@@ -190,19 +190,26 @@ export class PlayerPreview {
 
   private frame(): void {
     if (!this.visible) return;
-    const seconds = (performance.now() - this.started) / 1000;
+    const still = document.documentElement.classList.contains('no-animations');
+    const seconds = still ? 0 : (performance.now() - this.started) / 1000;
     const idle = performance.now() - this.lastInteraction > 4000;
-    if (!this.dragging && idle && this.options.autoRotate !== false) this.targetYaw += 0.004;
-    this.yaw += (this.targetYaw - this.yaw) * 0.12;
+    if (!still && !this.dragging && idle && this.options.autoRotate !== false) this.targetYaw += 0.004;
+    this.yaw += (this.targetYaw - this.yaw) * (still ? 1 : 0.12);
     this.turntable.rotation.y = this.yaw;
 
     if (this.player) {
-      const breathe = Math.sin(seconds * 1.6);
-      this.player.rightArm.rotation.z = 0.06 + breathe * 0.04;
-      this.player.leftArm.rotation.z = -0.06 - breathe * 0.04;
-      this.player.head.rotation.x = Math.sin(seconds * 0.7) * 0.05;
+      if (still) {
+        this.player.rightArm.rotation.z = 0.06;
+        this.player.leftArm.rotation.z = -0.06;
+        this.player.head.rotation.x = 0;
+      } else {
+        const breathe = Math.sin(seconds * 1.6);
+        this.player.rightArm.rotation.z = 0.06 + breathe * 0.04;
+        this.player.leftArm.rotation.z = -0.06 - breathe * 0.04;
+        this.player.head.rotation.x = Math.sin(seconds * 0.7) * 0.05;
+      }
     }
-    for (const item of Object.values(this.slots)) if (item) animate(item.animated, seconds);
+    if (!still) for (const item of Object.values(this.slots)) if (item) animate(item.animated, seconds);
     this.renderer.render(this.scene, this.camera);
   }
 }

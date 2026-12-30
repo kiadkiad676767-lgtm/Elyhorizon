@@ -45,7 +45,7 @@ const DEFAULT_SETTINGS: Settings = {
 };
 
 /** Standard-Cosmetics-Server: beim Entwickeln der Testserver auf dem PC, sonst API_URL (leer = keiner). */
-export const DEFAULT_API_URL = DEV_MODE ? LOCAL_API_URL : API_URL;
+export const DEFAULT_API_URL = API_URL;
 
 let settings: Settings = readJson('launcher.json', DEFAULT_SETTINGS);
 if (!isLang(settings.language)) settings.language = 'en';

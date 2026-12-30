@@ -1,7 +1,7 @@
 {
   "name": "king-client-launcher",
   "productName": "King Client",
-  "version": "0.6.1",
+  "version": "0.6.3",
   "description": "King Client – Minecraft Launcher & PvP Client",
   "author": "King Client",
   "license": "MIT",
@@ -58,7 +58,7 @@
       {
         "provider": "github",
         "owner": "kiadkiad676767-lgtm",
-        "repo": "Elyhorizon",
+        "repo": "KingClient",
         "releaseType": "release"
       }
     ]
