@@ -12,11 +12,11 @@ const tr: Dictionary = {
   'account.title': 'Hesaplar',
   'account.close': 'Kapat',
   'account.microsoft': 'Microsoft ile giriş yap',
-  'account.offlineHint': 'Test modu: çevrimdışı hesap (yalnızca tek oyunculu)',
+  'account.offlineHint': 'Çevrimdışı hesap (tek oyunculu ve çevrimdışı sunucular)',
   'account.namePlaceholder': 'Oyuncu adı',
   'account.add': 'Ekle',
   'account.typeMicrosoft': 'Microsoft hesabı',
-  'account.typeOffline': 'Çevrimdışı (test)',
+  'account.typeOffline': 'Çevrimdışı',
   'account.remove': 'Kaldır',
   'account.loggedIn': 'Giriş yapıldı!',
 
@@ -241,6 +241,10 @@ const tr: Dictionary = {
   'updates.error': 'Güncelleme kontrolü başarısız: {error}',
   'updates.dev': 'Geliştirme sürümlerinde güncellemeler kapalı.',
   'updates.available': 'Güncelleme var: {version}',
+  'settings.animations': 'Animasyonlar',
+  'settings.animationsDesc': 'Başlatıcıdaki tüm animasyonları ve efektleri kapat.',
+  'settings.animationsOn': 'Açık',
+  'settings.animationsOff': 'Kapalı',
 };
 
 export default tr;

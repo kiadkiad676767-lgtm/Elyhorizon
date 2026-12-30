@@ -12,11 +12,11 @@ const de: Dictionary = {
   'account.title': 'Accounts',
   'account.close': 'Schließen',
   'account.microsoft': 'Mit Microsoft anmelden',
-  'account.offlineHint': 'Testmodus: Offline-Account (nur Einzelspieler)',
+  'account.offlineHint': 'Offline-Account (Einzelspieler und Offline-Server)',
   'account.namePlaceholder': 'Spielername',
   'account.add': 'Hinzufügen',
   'account.typeMicrosoft': 'Microsoft-Account',
-  'account.typeOffline': 'Offline (Test)',
+  'account.typeOffline': 'Offline',
   'account.remove': 'Entfernen',
   'account.loggedIn': 'Angemeldet!',
 
@@ -241,6 +241,10 @@ const de: Dictionary = {
   'updates.error': 'Update-Prüfung fehlgeschlagen: {error}',
   'updates.dev': 'Updates sind in Entwicklungs-Builds deaktiviert.',
   'updates.available': 'Update verfügbar: {version}',
+  'settings.animations': 'Animationen',
+  'settings.animationsDesc': 'Alle Animationen und Effekte des Launchers ausschalten.',
+  'settings.animationsOn': 'An',
+  'settings.animationsOff': 'Aus',
 };
 
 export default de;

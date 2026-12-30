@@ -12,11 +12,11 @@ const es: Dictionary = {
   'account.title': 'Cuentas',
   'account.close': 'Cerrar',
   'account.microsoft': 'Iniciar sesión con Microsoft',
-  'account.offlineHint': 'Modo de prueba: cuenta sin conexión (solo un jugador)',
+  'account.offlineHint': 'Cuenta sin conexión (un jugador y servidores sin conexión)',
   'account.namePlaceholder': 'Nombre de jugador',
   'account.add': 'Añadir',
   'account.typeMicrosoft': 'Cuenta de Microsoft',
-  'account.typeOffline': 'Sin conexión (prueba)',
+  'account.typeOffline': 'Sin conexión',
   'account.remove': 'Eliminar',
   'account.loggedIn': '¡Sesión iniciada!',
 
@@ -241,6 +241,10 @@ const es: Dictionary = {
   'updates.error': 'Error al buscar actualizaciones: {error}',
   'updates.dev': 'Las actualizaciones están desactivadas en desarrollo.',
   'updates.available': 'Actualización disponible: {version}',
+  'settings.animations': 'Animaciones',
+  'settings.animationsDesc': 'Desactivar todas las animaciones y efectos del launcher.',
+  'settings.animationsOn': 'Activadas',
+  'settings.animationsOff': 'Desactivadas',
 };
 
 export default es;

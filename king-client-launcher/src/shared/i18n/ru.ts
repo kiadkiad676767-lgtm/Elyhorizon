@@ -12,11 +12,11 @@ const ru: Dictionary = {
   'account.title': 'Аккаунты',
   'account.close': 'Закрыть',
   'account.microsoft': 'Войти через Microsoft',
-  'account.offlineHint': 'Тестовый режим: офлайн-аккаунт (только одиночная игра)',
+  'account.offlineHint': 'Офлайн-аккаунт (одиночная игра и офлайн-серверы)',
   'account.namePlaceholder': 'Имя игрока',
   'account.add': 'Добавить',
   'account.typeMicrosoft': 'Аккаунт Microsoft',
-  'account.typeOffline': 'Офлайн (тест)',
+  'account.typeOffline': 'Офлайн',
   'account.remove': 'Удалить',
   'account.loggedIn': 'Вход выполнен!',
 
@@ -241,6 +241,10 @@ const ru: Dictionary = {
   'updates.error': 'Ошибка проверки обновлений: {error}',
   'updates.dev': 'Обновления отключены в dev-сборках.',
   'updates.available': 'Доступно обновление: {version}',
+  'settings.animations': 'Анимации',
+  'settings.animationsDesc': 'Отключить все анимации и эффекты лаунчера.',
+  'settings.animationsOn': 'Вкл',
+  'settings.animationsOff': 'Выкл',
 };
 
 export default ru;

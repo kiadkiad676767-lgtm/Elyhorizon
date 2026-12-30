@@ -37,6 +37,7 @@ const DEFAULT_SETTINGS: Settings = {
   memoryMb: Math.min(6144, Math.max(2048, Math.round(totalMb / 4 / 512) * 512)),
   lastVersion: null,
   launcherBehavior: 'hide',
+  disableAnimations: false,
   // leer = Standard-Server (siehe apiUrl())
   apiUrl: '',
   gameWidth: null,

@@ -22,6 +22,8 @@ export interface Settings {
   memoryMb: number;
   lastVersion: string | null;
   launcherBehavior: LauncherBehavior;
+  /** alle Oberflächen-Animationen ausschalten */
+  disableAnimations: boolean;
   /** Adresse des Cosmetics-Servers. */
   apiUrl: string;
   gameWidth: number | null;
@@ -38,7 +40,7 @@ export interface AccountInfo {
 export interface AccountsState {
   accounts: AccountInfo[];
   selectedId: string | null;
-  /** Offline-Accounts sind nur im Entwicklermodus erlaubt. */
+  /** Offline-Accounts sind immer erlaubt. */
   offlineAllowed: boolean;
 }
 

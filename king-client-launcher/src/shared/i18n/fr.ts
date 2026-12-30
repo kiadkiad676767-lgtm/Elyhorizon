@@ -12,11 +12,11 @@ const fr: Dictionary = {
   'account.title': 'Comptes',
   'account.close': 'Fermer',
   'account.microsoft': 'Se connecter avec Microsoft',
-  'account.offlineHint': 'Mode test : compte hors ligne (solo uniquement)',
+  'account.offlineHint': 'Compte hors ligne (solo et serveurs hors ligne)',
   'account.namePlaceholder': 'Pseudo',
   'account.add': 'Ajouter',
   'account.typeMicrosoft': 'Compte Microsoft',
-  'account.typeOffline': 'Hors ligne (test)',
+  'account.typeOffline': 'Hors ligne',
   'account.remove': 'Supprimer',
   'account.loggedIn': 'Connecté !',
 
@@ -241,6 +241,10 @@ const fr: Dictionary = {
   'updates.error': 'Échec de la vérification : {error}',
   'updates.dev': 'Les mises à jour sont désactivées en développement.',
   'updates.available': 'Mise à jour disponible : {version}',
+  'settings.animations': 'Animations',
+  'settings.animationsDesc': 'Désactiver toutes les animations et effets du lanceur.',
+  'settings.animationsOn': 'Activées',
+  'settings.animationsOff': 'Désactivées',
 };
 
 export default fr;

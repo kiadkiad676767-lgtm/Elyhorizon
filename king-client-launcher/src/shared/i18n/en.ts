@@ -11,11 +11,11 @@ const en = {
   'account.title': 'Accounts',
   'account.close': 'Close',
   'account.microsoft': 'Sign in with Microsoft',
-  'account.offlineHint': 'Test mode: offline account (singleplayer only)',
+  'account.offlineHint': 'Offline account (singleplayer and offline servers)',
   'account.namePlaceholder': 'Player name',
   'account.add': 'Add',
   'account.typeMicrosoft': 'Microsoft account',
-  'account.typeOffline': 'Offline (test)',
+  'account.typeOffline': 'Offline',
   'account.remove': 'Remove',
   'account.loggedIn': 'Signed in!',
 
@@ -240,6 +240,10 @@ const en = {
   'updates.error': 'Update check failed: {error}',
   'updates.dev': 'Updates are disabled in development builds.',
   'updates.available': 'Update available: {version}',
+  'settings.animations': 'Animations',
+  'settings.animationsDesc': 'Turn off all launcher animations and effects.',
+  'settings.animationsOn': 'On',
+  'settings.animationsOff': 'Off',
 } as const;
 
 export default en;

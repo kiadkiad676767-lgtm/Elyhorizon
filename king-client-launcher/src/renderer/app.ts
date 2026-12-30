@@ -129,7 +129,9 @@ async function loadPanorama(): Promise<void> {
     el.classList.add('ready');
     let offset = 0;
     let last = performance.now();
+    if (settings?.disableAnimations) return;
     const step = (now: number) => {
+      if (settings?.disableAnimations) return;
       const strip = el.clientHeight * images.length;
       offset = (offset + (now - last) * 0.012) % strip;
       last = now;
@@ -171,7 +173,6 @@ document.querySelectorAll<HTMLElement>('[data-window]').forEach((b) =>
 window.addEventListener('resize', moveIndicator);
 
 // ---------- Sprache ----------
-const languagePicker = new Dropdown($('language-picker'), { icon: icon(ICON.globe).outerHTML, className: 'lang-dropdown', align: 'right' });
 const settingsLanguage = new Dropdown($('settings-language'), { align: 'right' });
 
 async function setLanguage(value: string): Promise<void> {
@@ -182,7 +183,6 @@ async function setLanguage(value: string): Promise<void> {
   renderUpdateState(update);
   if (currentPage === 'mods') void runSearch();
 }
-languagePicker.change(setLanguage);
 settingsLanguage.change(setLanguage);
 
 function applyI18n(): void {
@@ -190,8 +190,6 @@ function applyI18n(): void {
   document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => (el.textContent = t(el.dataset.i18n as I18nKey)));
   document.querySelectorAll<HTMLInputElement>('[data-i18n-placeholder]').forEach((el) => (el.placeholder = t(el.dataset.i18nPlaceholder as I18nKey)));
   document.querySelectorAll<HTMLElement>('[data-i18n-title]').forEach((el) => (el.title = t(el.dataset.i18nTitle as I18nKey)));
-  const langOptions = LANGUAGES.map((l) => ({ value: l.id, label: l.id.toUpperCase(), hint: l.name }));
-  languagePicker.setOptions(langOptions, lang);
   settingsLanguage.setOptions(LANGUAGES.map((l) => ({ value: l.id, label: l.name })), lang);
   behaviorPicker.setOptions(
     [
@@ -200,6 +198,14 @@ function applyI18n(): void {
     ],
     settings?.launcherBehavior,
   );
+  animationsPicker.setOptions(
+    [
+      { value: 'on', label: t('settings.animationsOn') },
+      { value: 'off', label: t('settings.animationsOff') },
+    ],
+    settings?.disableAnimations ? 'off' : 'on',
+  );
+  applyAnimations();
   renderVersionPickers();
   renderPlayButton();
   renderAccounts();
@@ -1179,6 +1185,14 @@ async function openCosmetics(): Promise<void> {
 // ---------- Einstellungen ----------
 const behaviorPicker = new Dropdown($('settings-behavior'), { align: 'right' });
 behaviorPicker.change(async (value) => (settings = await ez.saveSettings({ launcherBehavior: value as Settings['launcherBehavior'] })));
+const animationsPicker = new Dropdown($('settings-animations'), { align: 'right' });
+function applyAnimations(): void {
+  document.documentElement.classList.toggle('no-animations', !!settings?.disableAnimations);
+}
+animationsPicker.change(async (value) => {
+  settings = await ez.saveSettings({ disableAnimations: value === 'off' });
+  applyAnimations();
+});
 
 async function initSettings(): Promise<void> {
   const totalMb = await ez.systemMemoryMb();
@@ -1296,7 +1310,11 @@ async function init(): Promise<void> {
   applyI18n();
   renderUpdateState(await ez.updateState());
 
-  homePreview = new PlayerPreview($<HTMLCanvasElement>('home-canvas'), { distance: 92, lookAt: 17, yaw: -0.45 });
+  try {
+    homePreview = new PlayerPreview($<HTMLCanvasElement>('home-canvas'), { distance: 92, lookAt: 17, yaw: -0.45 });
+  } catch {
+    // no WebGL (for example a remote desktop or virtual machine): rest of the launcher still works
+  }
   void refreshCosmetics();
   void ez.news().then((n) => {
     newsItems = n;

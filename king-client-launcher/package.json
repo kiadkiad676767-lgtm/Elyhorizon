@@ -1,8 +1,8 @@
 {
   "name": "king-client-launcher",
   "productName": "King Client",
-  "version": "0.6.0",
-  "description": "King Client \u2013 Minecraft Launcher & PvP Client",
+  "version": "0.6.1",
+  "description": "King Client – Minecraft Launcher & PvP Client",
   "author": "King Client",
   "license": "MIT",
   "private": true,

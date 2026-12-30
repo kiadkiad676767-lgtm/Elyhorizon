@@ -1,4 +1,4 @@
-// Account-Verwaltung: Microsoft-Login im eigenen Fenster, Token-Erneuerung, Offline-Accounts (nur Dev).
+// Account-Verwaltung: Microsoft-Login im eigenen Fenster, Token-Erneuerung, Offline-Accounts.
 import { BrowserWindow, session } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { LocalizedError, translate } from '../shared/i18n';
@@ -22,7 +22,7 @@ export function accountsState(): AccountsState {
   return {
     accounts: file.accounts.map(({ id, type, name, uuid }) => ({ id, type, name, uuid })),
     selectedId: file.selectedId,
-    offlineAllowed: DEV_MODE,
+    offlineAllowed: true,
   };
 }
 
@@ -97,7 +97,6 @@ export async function loginMicrosoft(parent: BrowserWindow): Promise<AccountsSta
 }
 
 export function addOffline(name: string): AccountsState {
-  if (!DEV_MODE) throw new LocalizedError('error.offlineDevOnly');
   if (!/^[A-Za-z0-9_]{3,16}$/.test(name)) throw new LocalizedError('error.invalidName');
   saveAccountsFile((file) => {
     const id = randomUUID();
@@ -144,7 +143,6 @@ export async function launchAccount(): Promise<LaunchAccount> {
   const account = selectedAccount();
   if (!account) throw new LocalizedError('error.notLoggedIn');
   if (account.type === 'offline') {
-    if (!DEV_MODE) throw new LocalizedError('error.offlineDevOnly');
     return { name: account.name, uuid: account.uuid, accessToken: '0', xuid: '0', userType: 'legacy' };
   }
   const accessToken = await validMinecraftToken(account);
