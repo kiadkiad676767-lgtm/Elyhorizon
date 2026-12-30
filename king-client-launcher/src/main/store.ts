@@ -42,6 +42,7 @@ const DEFAULT_SETTINGS: Settings = {
   apiUrl: '',
   gameWidth: null,
   gameHeight: null,
+  themeArtFile: null,
 };
 
 /** Standard-Cosmetics-Server: beim Entwickeln der Testserver auf dem PC, sonst API_URL (leer = keiner). */
@@ -96,13 +97,21 @@ interface AccountsFile {
   selectedId: string | null;
   /** Zufällige Kennung dieser Installation (Minecraft möchte eine "clientId"). */
   clientId: string;
+  /** One-time reset: clear accounts created by the older buggy versions. */
+  accountsResetDone?: boolean;
 }
 
-let accountsFile: AccountsFile = readJson<AccountsFile>('accounts.json', { accounts: [], selectedId: null, clientId: '' });
+let accountsFile: AccountsFile = readJson<AccountsFile>('accounts.json', { accounts: [], selectedId: null, clientId: '', accountsResetDone: false });
 if (!accountsFile.clientId) {
   accountsFile.clientId = Buffer.from(randomUUID()).toString('base64');
-  writeJson('accounts.json', accountsFile);
 }
+// One-time reset: drop accounts created by the older buggy versions so the user starts fresh.
+if (!accountsFile.accountsResetDone) {
+  accountsFile.accounts = [];
+  accountsFile.selectedId = null;
+  accountsFile.accountsResetDone = true;
+}
+writeJson('accounts.json', accountsFile);
 
 export function getAccountsFile(): AccountsFile {
   return accountsFile;

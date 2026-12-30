@@ -1,6 +1,7 @@
 // English – default language. All other languages must translate every key in here.
 const en = {
   'app.loading': 'Loading…',
+  'app.startupTimeout': 'Launcher startup timed out. Close and reopen the launcher to try again.',
 
   'nav.play': 'Play',
   'nav.mods': 'Mods',
@@ -8,10 +9,13 @@ const en = {
   'nav.settings': 'Settings',
 
   'account.login': 'Sign in',
+  'account.taken': 'This offline account name is already in use. Pick another name.',
+  'account.takenPassword': 'Wrong password for this offline account.',
+  'account.addExplain': 'Offline accounts stay on this PC only. A password locks the account to its first name.',
   'account.title': 'Accounts',
   'account.close': 'Close',
   'account.microsoft': 'Sign in with Microsoft',
-  'account.offlineHint': 'Offline account (singleplayer and offline servers)',
+  'account.offlineHint': 'Offline account (singleplayer and offline servers). A password locks this account to the first name you give it.',
   'account.namePlaceholder': 'Player name',
   'account.add': 'Add',
   'account.typeMicrosoft': 'Microsoft account',
@@ -79,6 +83,7 @@ const en = {
   'cosmetics.tabHat': 'Hats',
   'cosmetics.tabWings': 'Wings',
   'cosmetics.none': 'None',
+  'cosmetics.tabPet': 'Pets',
   'cosmetics.equipped': '{name} equipped',
   'cosmetics.removed': 'Removed',
   'cosmetics.dragHint': 'Drag to rotate',
@@ -129,7 +134,6 @@ const en = {
   'servers.refresh': 'Refresh',
   'cosmetics.tabFace': 'Face',
   'cosmetics.tabBack': 'Back',
-  'cosmetics.tabPet': 'Pets',
   'cosmetics.search': 'Search cosmetics…',
   'cosmetics.items': '{count} items',
   'rarity.common': 'Common',
@@ -271,6 +275,11 @@ const en = {
   'cosmetics.emoteSent': 'Emote played.',
   'error.invalidCode': 'Invalid code.',
   'error.offlineWorker': 'Could not sign in to cosmetics. This offline name is already registered and the key is missing.',
+  'settings.themeOpen': 'Open',
+  'settings.themeClose': 'Remove',
+  'settings.themeSet': 'Theme image set.',
+  'settings.themeClosed': 'Theme image removed.',
+  'settings.themeTooBig': 'Image must be 2 MB or smaller.',
 } as const;
 
 export default en;

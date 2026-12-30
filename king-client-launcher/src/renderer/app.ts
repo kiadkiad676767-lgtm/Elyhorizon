@@ -31,6 +31,7 @@ declare global {
 }
 
 const ez = window.ez;
+const splashFailSafe = window.setTimeout(() => document.getElementById('splash')?.classList.add('done'), 8_000);
 
 // ---------- Hilfsfunktionen ----------
 function $<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -106,8 +107,19 @@ const formatNumber = (n: number) => new Intl.NumberFormat(lang, { notation: 'com
 
 // ---------- Zustand ----------
 let versions: GameVersion[] = [];
-let settings: Settings;
-let accounts: AccountsState;
+let settings: Settings = {
+  language: 'en',
+  customServers: [],
+  memoryMb: 4096,
+  lastVersion: null,
+  launcherBehavior: 'hide',
+  disableAnimations: false,
+  apiUrl: '',
+  gameWidth: null,
+  gameHeight: null,
+  themeArtFile: null,
+};
+let accounts: AccountsState = { accounts: [], selectedId: null, offlineAllowed: true };
 let game: GameState = { running: false };
 let starting = false;
 let servers: ServerInfo[] = [];
@@ -270,17 +282,16 @@ async function launch(server?: string): Promise<void> {
     return;
   }
   if (server) showPage('home');
+  if (starting) return;
   starting = true;
   renderPlayButton();
-  showError($('play-error'), null);
-  $('crash-box').hidden = true;
   try {
     await ez.play(version, server);
   } catch (e) {
     showError($('play-error'), e);
   } finally {
-    // The loading state is cleared by onGameState(game-state). Nothing to
-    // do here.
+    starting = false;
+    renderPlayButton();
   }
 }
 
@@ -295,6 +306,7 @@ ez.onProgress((p) => {
     return;
   }
   if ('kind' in p && (p as StatusProgress).kind === 'status' && (p as StatusProgress).text != null) {
+    $('progress').hidden = false;
     $('progress-status').textContent = (p as StatusProgress).text;
     $('progress-status').hidden = false;
     if (!statusTimer) {
@@ -523,7 +535,12 @@ function renderAccounts(): void {
         remove,
       );
       row.addEventListener('click', async () => {
-        if (a.type === 'offline' && a.hasPassword && a.id !== accounts.selectedId) {
+        if (a.id === accounts?.selectedId) {
+          // Already selected: never re-select without a password.
+          $('account-modal').hidden = true;
+          return;
+        }
+        if (a.type === 'offline' && a.hasPassword) {
           pendingOfflineId = a.id;
           $('offline-login-hint').textContent = t('account.unlockHint', { name: a.name });
           $<HTMLFormElement>('offline-login-form').hidden = false;
@@ -532,9 +549,14 @@ function renderAccounts(): void {
           showError($('account-error'), null);
           return;
         }
-        accounts = await ez.selectAccount(a.id);
-        renderAccounts();
-        accountChanged();
+        try {
+          accounts = await ez.selectAccount(a.id);
+          renderAccounts();
+          accountChanged();
+          $('account-modal').hidden = true;
+        } catch (err) {
+          showError($('account-error'), err);
+        }
       });
       return row;
     }),
@@ -1321,6 +1343,44 @@ async function openCosmetics(): Promise<void> {
 }
 
 // ---------- Einstellungen ----------
+
+const themeImageInput = $<HTMLInputElement>('theme-image-file');
+const themeCard = $('theme-card');
+const themeArt = $<HTMLImageElement>('theme-image');
+const themeOpen = $<HTMLButtonElement>('theme-open');
+const themeClose = $<HTMLButtonElement>('theme-close');
+
+function applyThemeArt(): void {
+  const file = settings?.themeArtFile;
+  if (file) {
+    themeArt.src = `data:image/png;base64,${file}`;
+    themeCard.classList.add('theme-art-enabled');
+  } else {
+    themeArt.src = '';
+    themeCard.classList.remove('theme-art-enabled');
+  }
+}
+
+themeOpen.addEventListener('click', () => themeImageInput.click());
+themeClose.addEventListener('click', async () => {
+  settings = await ez.saveSettings({ themeArtFile: null });
+  applyThemeArt();
+  toast(t('settings.themeClosed'));
+});
+themeImageInput.addEventListener('change', async (e) => {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  try {
+    const dataUrl = await ez.saveThemeArt(file);
+    settings = await ez.saveSettings({ themeArtFile: dataUrl });
+    applyThemeArt();
+    toast(t('settings.themeSet'));
+  } catch (err) {
+    showError($('theme-error'), err);
+  }
+});
+
 const behaviorPicker = new Dropdown($('settings-behavior'), { align: 'right' });
 behaviorPicker.change(async (value) => (settings = await ez.saveSettings({ launcherBehavior: value as Settings['launcherBehavior'] })));
 const animationsPicker = new Dropdown($('settings-animations'), { align: 'right' });
@@ -1333,7 +1393,7 @@ animationsPicker.change(async (value) => {
 });
 
 async function initSettings(): Promise<void> {
-  const totalMb = await ez.systemMemoryMb();
+  const totalMb = await withStartupTimeout(ez.systemMemoryMb());
   const memory = $<HTMLInputElement>('memory');
   memory.max = String(Math.max(2048, Math.floor((totalMb - 1024) / 512) * 512));
   memory.value = String(settings.memoryMb);
@@ -1354,7 +1414,7 @@ async function initSettings(): Promise<void> {
 
   const api = $<HTMLInputElement>('api-url');
   api.value = settings.apiUrl;
-  api.placeholder = (await ez.appInfo()).defaultApiUrl || 'https://api.<name>.workers.dev';
+  api.placeholder = (await withStartupTimeout(ez.appInfo())).defaultApiUrl || 'https://api.<name>.workers.dev';
   api.addEventListener('change', async () => {
     settings = await ez.saveSettings({ apiUrl: api.value.trim() });
     thumbnails.clear();
@@ -1419,13 +1479,31 @@ $('update-chip').addEventListener('click', () => {
 ez.onUpdateState((state) => renderUpdateState(state));
 
 // ---------- Start ----------
+const STARTUP_REQUEST_TIMEOUT_MS = 8_000;
+
+function withStartupTimeout<T>(request: Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timeout = window.setTimeout(() => reject(new Error(t('app.startupTimeout'))), STARTUP_REQUEST_TIMEOUT_MS);
+    request.then(
+      (value) => {
+        window.clearTimeout(timeout);
+        resolve(value);
+      },
+      (error: unknown) => {
+        window.clearTimeout(timeout);
+        reject(error);
+      },
+    );
+  });
+}
+
 /** Versionsliste laden; ohne Internet (und ohne gemerkte Liste) alle 15 Sekunden neu versuchen. */
 async function loadVersions(retry = false): Promise<void> {
   try {
     versions = await ez.getVersions();
+    renderVersionPickers();
     if (!retry) return;
     showError($('play-error'), null);
-    renderVersionPickers();
     if (currentPage === 'mods') void refreshMods();
   } catch (e) {
     showError($('play-error'), t('home.versionsError', { error: errorText(e) }));
@@ -1434,38 +1512,63 @@ async function loadVersions(retry = false): Promise<void> {
 }
 
 async function init(): Promise<void> {
-  const started = performance.now();
-  const info = await ez.appInfo();
-  $('app-version').textContent = `King Client ${info.version}${info.dev ? ' · Dev' : ''}`;
-  $('data-dir').textContent = info.dataDir;
-
-  [settings, accounts, game] = await Promise.all([ez.getSettings(), ez.accounts(), ez.gameState()]);
-  lang = settings.language;
-  await initSettings();
+  window.clearTimeout(splashFailSafe);
+  $('splash').classList.add('done');
+  applyI18n();
+  applyThemeArt();
   void loadPanorama();
 
-  await loadVersions();
-  applyI18n();
-  renderUpdateState(await ez.updateState());
+  try {
+    const info = await withStartupTimeout(ez.appInfo());
+    $('app-version').textContent = `King Client ${info.version}${info.dev ? ' (Dev)' : ''}`;
+    $('data-dir').textContent = info.dataDir;
+  } catch (error) {
+    showError($('play-error'), error);
+  }
+
+  void withStartupTimeout(ez.getSettings())
+    .then(async (value) => {
+      settings = value;
+      lang = value.language;
+      applyI18n();
+      applyThemeArt();
+      await initSettings();
+    })
+    .catch((error: unknown) => showError($('play-error'), error));
+
+  void withStartupTimeout(ez.accounts())
+    .then((value) => {
+      accounts = value;
+      renderAccounts();
+    })
+    .catch((error: unknown) => showError($('play-error'), error));
+
+  void withStartupTimeout(ez.gameState())
+    .then((value) => {
+      game = value;
+      renderPlayButton();
+    })
+    .catch((error: unknown) => showError($('play-error'), error));
+
+  void loadVersions();
+  void withStartupTimeout(ez.updateState())
+    .then(renderUpdateState)
+    .catch((error: unknown) => {
+      $('update-status').textContent = errorText(error);
+    });
 
   try {
     homePreview = new PlayerPreview($<HTMLCanvasElement>('home-canvas'), { distance: 92, lookAt: 17, yaw: -0.45 });
   } catch {
     // no WebGL (for example a remote desktop or virtual machine): rest of the launcher still works
   }
-  void refreshCosmetics();
+
+  void refreshCosmetics().catch((error: unknown) => showError($('play-error'), error));
   void ez.news().then((n) => {
     newsItems = n;
     renderNews();
-  });
+  }).catch((error: unknown) => showError($('play-error'), error));
   void loadServers();
-
-  // Startbildschirm kurz zeigen, dann sanft ausblenden
-  const wait = Math.max(0, 900 - (performance.now() - started));
-  setTimeout(() => {
-    $('splash').classList.add('done');
-    moveIndicator();
-  }, wait);
 }
 
 void init();

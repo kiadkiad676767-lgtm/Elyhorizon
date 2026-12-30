@@ -88,6 +88,12 @@ function createWindow(): void {
   }, 12000);
 }
 
+// Keep the window visible even when the renderer is stuck.
+setTimeout(() => {
+  if (!win || win.isDestroyed()) return;
+  if (!win.isVisible()) showWindow();
+}, 20000);
+
 function mainWindow(): BrowserWindow {
   if (!win) throw new Error('Kein Fenster');
   return win;
@@ -189,6 +195,12 @@ function registerIpc(): void {
   handle('cosmetics:upload-cape', (png: Uint8Array) => uploadCape(Buffer.from(png)));
   handle('cosmetics:remove-cape', () => removeCustomCape());
 
+  handle('theme-art', async (file: unknown) => {
+    const f = file as { path?: string; size: number };
+    if (!f || !f.path || f.size > 2 * 1024 * 1024) throw new LocalizedError('settings.themeTooBig');
+    return (await readFile(f.path)).toString('base64');
+  });
+
   handle('updater:state', () => updaterState());
   handle('updater:check', () => checkForUpdates());
   handle('updater:install', () => installUpdate());
@@ -205,6 +217,8 @@ function registerIpc(): void {
     else win?.close();
   });
 }
+
+
 
 app.setAppUserModelId('com.kingclient.launcher');
 if (!app.requestSingleInstanceLock()) {

@@ -2,6 +2,7 @@ import type { Dictionary } from './index';
 
 const de: Dictionary = {
   'app.loading': 'Wird geladen …',
+  'app.startupTimeout': 'Der Launcher-Start hat zu lange gedauert. Bitte schließe den Launcher und öffne ihn erneut.',
 
   'nav.play': 'Spielen',
   'nav.mods': 'Mods',
@@ -9,6 +10,9 @@ const de: Dictionary = {
   'nav.settings': 'Einstellungen',
 
   'account.login': 'Anmelden',
+  'account.addExplain': 'Offline-Accounts bleiben nur auf diesem PC. Ein Passwort verknüpft den Account mit seinem ersten Namen.',
+  'account.taken': 'Dieser Offline-Account-Name wird bereits verwendet. Wähle einen anderen Namen.',
+  'account.takenPassword': 'Falsches Passwort für diesen Offline-Account.',
   'account.title': 'Accounts',
   'account.close': 'Schließen',
   'account.microsoft': 'Mit Microsoft anmelden',
@@ -272,6 +276,11 @@ const de: Dictionary = {
   'cosmetics.emoteSent': 'Emote played.',
   'error.invalidCode': 'Invalid code.',
   'error.offlineWorker': 'Could not sign in to cosmetics. This offline name is already registered and the key is missing.',
+  'settings.themeOpen': 'Open',
+  'settings.themeClose': 'Remove',
+  'settings.themeSet': 'Theme image set.',
+  'settings.themeClosed': 'Theme image removed.',
+  'settings.themeTooBig': 'Image must be 2 MB or smaller.',
 };
 
 export default de;

@@ -28,6 +28,8 @@ export interface Settings {
   apiUrl: string;
   gameWidth: number | null;
   gameHeight: number | null;
+  /** base64 PNG from settings theme art, or null */
+  themeArtFile: string | null;
 }
 
 export interface AccountInfo {
@@ -235,6 +237,8 @@ export interface EzApi {
 
   openFolder(kind: 'data' | 'instance' | 'logs', version?: string): Promise<void>;
   windowControl(action: 'minimize' | 'close'): void;
+
+  saveThemeArt(file: File): Promise<string>;
 
   onProgress(cb: (p: ProgressOrStatus | null) => void): void;
   onGameState(cb: (s: GameState) => void): void;

@@ -127,32 +127,28 @@ kbd {
   inset: 0;
   z-index: 0;
   overflow: hidden;
-  background: radial-gradient(900px 500px at 70% 30%, rgba(245, 197, 66, 0.18), transparent 70%), var(--bg);
-  backdrop-filter: blur(0px);
-  background-attachment: scroll;
+  background: var(--bg);
 }
 
 .panorama {
   position: absolute;
-  inset: -20px;
-  background-repeat: repeat-x;
-  background-size: auto 100%;
-  filter: blur(3px) brightness(0.62) saturate(1.15);
+  inset: 0;
+  background-repeat: no-repeat;
+  background-size: cover;
+  filter: blur(3px) brightness(0.55) saturate(1.05);
   opacity: 0;
   transition: opacity 1.2s ease;
 }
 
 .panorama.ready {
-  opacity: 1;
+  opacity: 0.5;
 }
 
 .backdrop-tint {
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, rgba(7, 10, 14, 0.94) 0%, rgba(7, 10, 14, 0.72) 38%, rgba(7, 10, 14, 0.35) 70%, rgba(7, 10, 14, 0.55) 100%),
-    linear-gradient(0deg, rgba(7, 10, 14, 0.95) 0%, rgba(7, 10, 14, 0.1) 45%, rgba(7, 10, 14, 0.45) 100%),
-    radial-gradient(700px 400px at 78% 45%, rgba(245, 197, 66, 0.16), transparent 70%),
-    radial-gradient(500px 300px at 80% 95%, rgba(255, 182, 39, 0.12), transparent 70%);
+  background: linear-gradient(90deg, rgba(7, 10, 14, 0.92) 0%, rgba(7, 10, 14, 0.78) 38%, rgba(7, 10, 14, 0.45) 70%, rgba(7, 10, 14, 0.6) 100%),
+    radial-gradient(500px 300px at 78% 45%, rgba(245, 197, 66, 0.12), transparent 70%);
 }
 
 /* ---------- Startbildschirm ---------- */
@@ -638,7 +634,9 @@ main {
 
 .launch-card {
   padding: 14px;
-  max-width: 520px;
+  max-width: 560px;
+  margin-left: auto;
+  margin-right: auto;
   box-shadow: var(--shadow);
 }
 
@@ -1373,8 +1371,7 @@ a.result-title:hover {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  background: radial-gradient(260px 320px at 50% 45%, rgba(245, 197, 66, 0.24), transparent 70%),
-    radial-gradient(220px 120px at 50% 88%, rgba(255, 182, 39, 0.16), transparent 70%), var(--glass);
+  background: var(--glass-strong);
 }
 
 #preview-canvas {
@@ -1587,6 +1584,22 @@ a.result-title:hover {
   max-width: 980px;
 }
 
+.theme-card {
+  position: relative;
+  margin: 0;
+}
+
+.theme-card img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: var(--radius);
+  opacity: 0.22;
+  pointer-events: none;
+}
+
 .setting {
   display: flex;
   align-items: center;
@@ -1650,6 +1663,34 @@ a.result-title:hover {
 input[type='range'] {
   width: 220px;
   accent-color: var(--blue);
+}
+
+.theme-controls {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.theme-art {
+  display: none;
+  width: 80px;
+  height: 80px;
+  object-fit: contain;
+  align-self: center;
+  margin: 0;
+  border-radius: 8px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+
+.theme-art.show {
+  display: block;
+  background: rgba(0, 0, 0, 0.4);
+  padding: 6px;
+}
+
+.theme-card.theme-art-enabled .setting-text,
+.theme-card.theme-art-enabled .tag {
+  opacity: 1;
 }
 
 .wide {

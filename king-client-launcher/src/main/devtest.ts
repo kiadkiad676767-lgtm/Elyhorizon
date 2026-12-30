@@ -22,7 +22,7 @@ export async function runDevTest(win: BrowserWindow, dir: string): Promise<void>
     const behavior = (await js('ez.getSettings()')).launcherBehavior;
     // die Versionsauswahl übernimmt nach dem Neuladen die zuletzt gespielte Version
     await js(`ez.saveSettings({ launcherBehavior: 'keep', lastVersion: ${JSON.stringify(playVersion)} })`);
-    await js(`(async () => { const s = await ez.accounts(); if (!s.accounts.some(a => a.name === 'ezTester')) await ez.addOffline('ezTester'); })()`);
+    await js(`(async () => { const s = await ez.accounts(); if (!s.accounts.some(a => a.name === 'ezTester')) await ez.addOffline('ezTester', 'ezTester123'); })()`);
     win.webContents.reload();
     await new Promise<void>((r) => win.webContents.once('did-finish-load', () => r()));
     await wait(4000);

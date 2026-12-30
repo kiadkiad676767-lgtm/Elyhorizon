@@ -2,6 +2,7 @@ import type { Dictionary } from './index';
 
 const tr: Dictionary = {
   'app.loading': 'Yükleniyor…',
+  'app.startupTimeout': 'Başlatıcı çok uzun sürede açılıyor. Kapatıp yeniden açın.',
 
   'nav.play': 'Oyna',
   'nav.mods': 'Modlar',
@@ -9,6 +10,9 @@ const tr: Dictionary = {
   'nav.settings': 'Ayarlar',
 
   'account.login': 'Giriş yap',
+  'account.taken': 'Bu çevrimdışı hesap adı zaten kullanımda. Farklı bir ad seçin.',
+  'account.takenPassword': 'Falsches Passwort für diesen Offline-Account.',
+  'account.addExplain': 'Offline-Accounts bleiben nur auf diesem PC. Ein Passwort verknüpft den Account mit seinem ersten Namen.',
   'account.title': 'Hesaplar',
   'account.close': 'Kapat',
   'account.microsoft': 'Microsoft ile giriş yap',
@@ -272,6 +276,11 @@ const tr: Dictionary = {
   'cosmetics.emoteSent': 'Emote played.',
   'error.invalidCode': 'Invalid code.',
   'error.offlineWorker': 'Could not sign in to cosmetics. This offline name is already registered and the key is missing.',
+  'settings.themeOpen': 'Open',
+  'settings.themeClose': 'Remove',
+  'settings.themeSet': 'Theme image set.',
+  'settings.themeClosed': 'Theme image removed.',
+  'settings.themeTooBig': 'Image must be 2 MB or smaller.',
 };
 
 export default tr;

@@ -46,6 +46,8 @@ const api: EzApi = {
   checkForUpdates: () => invoke('updater:check'),
   installUpdate: () => invoke('updater:install'),
 
+  saveThemeArt: (file: File) => invoke('theme-art', file),
+
   openFolder: (kind, version) => invoke('open-folder', kind, version),
   windowControl: (action) => ipcRenderer.send('window', action),
 

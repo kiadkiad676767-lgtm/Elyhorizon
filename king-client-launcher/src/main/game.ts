@@ -71,6 +71,10 @@ export async function play(version: string, win: BrowserWindow, server: string |
 
   const proc = child;
 
+  // The launcher must clear its loading state the moment the native client
+  // starts accepting input (game-state running=true), not only when the
+  // preparer/log writer finishes. The native client path can take several
+  // seconds on Windows, so keep the play button disabled until then.
   state = { running: true, version };
   send('game-state', state);
   if (getSettings().launcherBehavior === 'hide') win.hide();
@@ -85,7 +89,9 @@ export async function play(version: string, win: BrowserWindow, server: string |
       send('game-state', state);
     }
   };
-  // Java ließ sich gar nicht starten: dann kommt oft kein "exit" – Launcher trotzdem wieder zeigen
+
+  // If the native client never starts, re-show the window so the player can
+  // read any error and try again.
   proc.on('error', (e) => {
     log(`[kingclient] Could not start the game: ${e.message}`);
     finished(null, true);

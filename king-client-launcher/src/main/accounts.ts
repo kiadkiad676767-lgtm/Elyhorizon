@@ -103,15 +103,16 @@ function hashPassword(password: string, salt: string): string {
 export function addOffline(name: string, password: string): AccountsState {
   if (!/^[A-Za-z0-9_]{3,16}$/.test(name)) throw new LocalizedError('error.invalidName');
   if (typeof password !== 'string' || password.length < 4 || password.length > 64) throw new LocalizedError('error.invalidPassword');
-  let outcome = 'ok';
-  saveAccountsFile((file) => {
-    if (file.accounts.some((a) => a.type === 'offline' && a.name.toLowerCase() === name.toLowerCase())) {
-      outcome = 'taken';
-      return;
-    }
-    const id = randomUUID();
-    const passwordSalt = randomBytes(16).toString('hex');
-    file.accounts.push({
+  const file = getAccountsFile();
+  // A name that is already used by an offline account must never be reused or
+  // signed in to. Reject before touching the stored accounts.
+  if (file.accounts.some((a) => a.type === 'offline' && a.name.toLowerCase() === name.toLowerCase())) {
+    throw new LocalizedError('error.nameTaken');
+  }
+  const id = randomUUID();
+  const passwordSalt = randomBytes(16).toString('hex');
+  saveAccountsFile((f) => {
+    f.accounts.push({
       id,
       type: 'offline',
       name,
@@ -119,34 +120,30 @@ export function addOffline(name: string, password: string): AccountsState {
       passwordSalt,
       passwordHash: hashPassword(password, passwordSalt),
     });
-    file.selectedId = id;
+    f.selectedId = id;
   });
-  if (outcome === 'taken') throw new LocalizedError('error.nameTaken');
   return accountsState();
 }
 
 export function selectAccount(id: string, password?: string): AccountsState {
-  let failure: string | null = null;
-  saveAccountsFile((file) => {
-    const account = file.accounts.find((a) => a.id === id);
-    if (!account) {
-      failure = 'missing';
-      return;
+  const file = getAccountsFile();
+  const account = file.accounts.find((a) => a.id === id);
+  if (!account) throw new LocalizedError('error.notLoggedIn');
+  // An offline account that has a password can only be selected with that exact
+  // password. Never allow selecting it with a missing or different password,
+  // even when it is already the selected account.
+  if (account.type === 'offline' && account.passwordHash) {
+    const candidate = typeof password === 'string' ? password : '';
+    const salt = account.passwordSalt ?? '';
+    const expected = Buffer.from(account.passwordHash, 'hex');
+    const actual = Buffer.from(hashPassword(candidate, salt), 'hex');
+    if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
+      throw new LocalizedError('error.wrongPassword');
     }
-    if (account.type === 'offline' && account.passwordHash) {
-      const candidate = typeof password === 'string' ? password : '';
-      const salt = account.passwordSalt ?? '';
-      const expected = Buffer.from(account.passwordHash, 'hex');
-      const actual = Buffer.from(hashPassword(candidate, salt), 'hex');
-      if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
-        failure = 'wrong';
-        return;
-      }
-    }
-    file.selectedId = id;
+  }
+  saveAccountsFile((f) => {
+    f.selectedId = id;
   });
-  if (failure === 'wrong') throw new LocalizedError('error.wrongPassword');
-  if (failure === 'missing') throw new LocalizedError('error.notLoggedIn');
   return accountsState();
 }
 

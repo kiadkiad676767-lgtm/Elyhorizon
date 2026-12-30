@@ -15,10 +15,22 @@ import { downloadFile } from '../core/http';
 import { apiUrl, DATA_DIR } from './store';
 
 const VERSION = '26.3';
-const PACKAGE_URL =
-  'https://github.com/kiadkiad676767-lgtm/KingClient/releases/download/kng-client-v0.5.2-test/King-Client-Windows-x64-portable-0.5.2.zip';
+/**
+ * The native client package this launcher downloads: the one published beside the launcher itself
+ * (`v<launcher version>`). It must be a Windows build of this checkout; a copy built anywhere else
+ * ran only under an emulator and died on players' PCs with 0xC0000005 before printing a word.
+ * `HORIZON_PACKAGE_URL` overrides it.
+ */
+function packageUrl(): string {
+  const version = app.getVersion();
+  return process.env.HORIZON_PACKAGE_URL
+    ?? `https://github.com/kiadkiad676767-lgtm/KingClient/releases/download/kng-client-v${version}/King-Client-Windows-x64-portable-${version}.zip`;
+}
+
 const PACKAGE_ZIP = join(DATA_DIR, 'horizon', 'native.zip');
 const NATIVE_DIR = join(DATA_DIR, 'horizon', 'native');
+/** The package version NATIVE_DIR holds; another version there is replaced, not reused. */
+const PACKAGE_MARKER = join(NATIVE_DIR, 'package-version');
 const RESOURCES_DIR = join(DATA_DIR, 'horizon', 'resources');
 const MINECRAFT_DIR = join(DATA_DIR, 'horizon', 'minecraft');
 const GAME_DIR = join(DATA_DIR, 'horizon', 'game');
@@ -75,10 +87,22 @@ async function nativeExecutable(): Promise<{ exe: string; root: string } | null>
   }
   for (const root of roots) {
     if (!root) continue;
+    // The folder this launcher unpacks into holds one package version: a client left by an
+    // earlier launcher (a build for another machine) is replaced, not run.
+    if (root === NATIVE_DIR && !(await packageIsCurrent())) continue;
     const exe = join(root, exeName());
     if (await isFile(exe)) return { exe, root };
   }
   return null;
+}
+
+/** Whether the unpacked native package is this launcher's own. */
+async function packageIsCurrent(): Promise<boolean> {
+  try {
+    return (await readFile(PACKAGE_MARKER, 'utf8')).trim() === app.getVersion();
+  } catch {
+    return false;
+  }
 }
 
 async function validResources(dir: string): Promise<boolean> {
@@ -90,6 +114,70 @@ async function validResources(dir: string): Promise<boolean> {
   }
 }
 
+/**
+ * Why a preparer that produced no output is gone: Windows ends a native program with an NTSTATUS
+ * code (exit -1073741819, that is 0xC0000005), and the code says which kind of damage it is.
+ */
+function exitReason(code: number | null): string {
+  if (code === null) return 'it did not report an exit code';
+  const known: Record<number, string> = {
+    0xc0000005: 'Windows ended the resource preparer with an access violation (0xC0000005): that binary is damaged or was built for another machine, not for this PC',
+    0xc000001d: 'Windows ended the resource preparer with an illegal instruction (0xC000001D): that binary was built for a newer CPU than this one',
+    0xc000007b: 'the resource preparer is not a valid 64-bit Windows program (0xC000007B)',
+    0xc0000135: 'the resource preparer needs a DLL this PC does not have (0xC0000135)',
+    0xc0000139: 'a DLL the resource preparer needs has no matching entry point (0xC0000139)',
+    0xc0000142: 'Windows could not initialise the resource preparer (0xC0000142)',
+  };
+  return known[code >>> 0] ?? `the resource preparer stopped with exit code ${code} (0x${(code >>> 0).toString(16).toUpperCase()})`;
+}
+
+/**
+ * Whether this preparer runs on this PC at all, asked before a preparation that would otherwise
+ * die minutes in: `--version` opens no file and starts no Java.
+ */
+function preparerStarts(preparer: string): { ok: true } | { ok: false; reason: string } {
+  const checked = spawnSync(preparer, ['--version'], { encoding: 'utf8', timeout: 30_000, windowsHide: true });
+  if (checked.error) {
+    const code = (checked.error as NodeJS.ErrnoException).code;
+    return { ok: false, reason: code === 'ETIMEDOUT' ? 'it did not answer within 30 s' : `it could not be started (${checked.error.message})` };
+  }
+  if (checked.status !== 0) return { ok: false, reason: exitReason(checked.status) };
+  if (!`${checked.stdout ?? ''}`.includes('horizon-prepare')) {
+    return { ok: false, reason: 'it is not a horizon-prepare program' };
+  }
+  return { ok: true };
+}
+
+/**
+ * The preparer to run: the one this launcher ships, else the one beside the native client, each
+ * checked that it starts here. A binary built elsewhere (a Linux cross build, a stale copy) dies
+ * on a player's PC with an access violation and no output, which is what this check reports.
+ */
+async function choosePreparer(native: { exe: string; root: string }, log: (line: string) => void): Promise<string> {
+  const candidates = [
+    process.env.HORIZON_PREPARE,
+    join(process.resourcesPath, 'resources', preparerName()),
+    join(process.resourcesPath, preparerName()),
+    join(native.root, preparerName()),
+  ].filter((p): p is string => Boolean(p));
+  const refused: string[] = [];
+  for (const candidate of candidates) {
+    if (!(await isFile(candidate))) continue;
+    const checked = preparerStarts(candidate);
+    if (checked.ok) {
+      log(`[kingclient] Resource preparer: ${candidate}`);
+      return candidate;
+    }
+    log(`[kingclient] Skipping resource preparer ${candidate}: ${checked.reason}`);
+    refused.push(`${candidate}: ${checked.reason}`);
+  }
+  throw new LocalizedError('error.server', {
+    details: refused.length
+      ? `No resource preparer starts on this PC. ${refused.join('. ')}. Reinstall King Client: the installer's resource preparer does not run here.`
+      : `Missing resource preparer: no horizon-prepare was found in ${candidates.join(', ')}.`,
+  });
+}
+
 async function ensureNativePackage(log: (line: string) => void, progress: (p: Progress) => void): Promise<{ exe: string; root: string }> {
   const existing = await nativeExecutable();
   if (existing) return existing;
@@ -98,9 +186,11 @@ async function ensureNativePackage(log: (line: string) => void, progress: (p: Pr
   }
   progress({ stage: 'stage.native', done: 0, total: 1 });
   log('[kingclient] Downloading the native 26.3 client…');
-  await downloadFile({ url: PACKAGE_URL, path: PACKAGE_ZIP });
+  await downloadFile({ url: packageUrl(), path: PACKAGE_ZIP });
   progress({ stage: 'stage.native', done: 1, total: 1 });
   log('[kingclient] Extracting the native client…');
+  // An older package (another launcher version, another build) is replaced whole.
+  await rm(NATIVE_DIR, { force: true, recursive: true }).catch(() => {});
   await mkdir(NATIVE_DIR, { recursive: true });
   const zip = new AdmZip(PACKAGE_ZIP);
   for (const entry of zip.getEntries()) {
@@ -125,6 +215,7 @@ async function ensureNativePackage(log: (line: string) => void, progress: (p: Pr
     }
   }
   await rm(PACKAGE_ZIP, { force: true });
+  await writeFile(PACKAGE_MARKER, `${app.getVersion()}\n`).catch(() => {});
   const found = await nativeExecutable();
   if (!found) throw new LocalizedError('error.server', { details: 'The native client package had no horizon-client executable.' });
   return found;
@@ -136,9 +227,23 @@ async function prepareResources(native: { exe: string; root: string }, log: (lin
   for (const dir of candidates) {
     if (await validResources(dir)) return dir;
   }
+  // A folder of half-written files from a preparation that stopped is not reusable: the preparer
+  // writes what it has and reports the gap, so start it from an empty output once.
+  log('[kingclient] Cleaning incomplete game resources…');
+  await rm(RESOURCES_DIR, { force: true, recursive: true }).catch(() => {});
 
-  const preparer = process.env.HORIZON_PREPARE ?? join(native.root, preparerName());
-  if (!(await isFile(preparer))) throw new LocalizedError('error.server', { details: `Missing resource preparer: ${preparer}` });
+  const preparer = await choosePreparer(native, log);
+
+  // Before running a preparation that can die deep inside the exporter, confirm the
+  // chosen binary actually starts here. A different preparer (a stale copy, a build for
+  // another machine) returns the NTSTATUS reason, including 0xC0000005, so the user sees
+  // precisely which preparer failed and why.
+  const health = preparerStarts(preparer);
+  if (!health.ok) {
+    throw new LocalizedError('error.server', {
+      details: `Resource preparer did not start: ${preparer}. ${health.reason} Reinstall King Client: the installer's resource preparer does not run here.`,
+    });
+  }
 
   progress({ stage: 'stage.version', done: 0, total: 1 });
   await mkdir(MINECRAFT_DIR, { recursive: true });
@@ -174,7 +279,6 @@ async function prepareResources(native: { exe: string; root: string }, log: (lin
   };
   note(`[kingclient] ${new Date().toISOString()} prepare: ${preparer} ${args.join(' ')}`);
   note(`[kingclient] memory free/total: ${Math.round(freemem() / 1048576)} / ${Math.round(totalmem() / 1048576)} MB`);
-  if (!existsSync(preparer)) throw new LocalizedError('error.server', { details: `Missing resource preparer: ${preparer}` });
   if (!(await isFile(javaExe)) || !(await isFile(javacExe))) {
     const detail = `The bundled Java 25 runtime is incomplete in ${javaHome} (${await isFile(javaExe) ? 'java.exe present' : 'java.exe missing'}, ${await isFile(javacExe) ? 'javac.exe present' : 'javac.exe missing'}). Delete the horizon folder and try again.`;
     await writeFile(prepareLog, [...lines, detail].join('\n')).catch(() => {});
@@ -192,7 +296,7 @@ async function prepareResources(native: { exe: string; root: string }, log: (lin
   log(`[kingclient] Preparing 26.3 resources from ${MINECRAFT_DIR}…`);
   const child = spawn(preparer, args, {
     cwd: native.root,
-    env: { ...process.env, JAVA_HOME: javaHome },
+    env: { ...process.env, JAVA_HOME: javaHome, HORIZON_PREPARE_JOBS: '1', HORIZON_PREPARE_ISOLATED: '1', RUST_BACKTRACE: 'full' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const preparerErrors: string[] = [];
@@ -221,7 +325,7 @@ async function prepareResources(native: { exe: string; root: string }, log: (lin
   if (code !== 0 || !(await validResources(output))) {
     const hex = code === null ? 'null' : `0x${(code >>> 0).toString(16).toUpperCase()}`;
     const tail = preparerErrors.length ? preparerErrors.join(' | ') : lines.slice(-12).join('\n');
-    const details = `Resource preparation failed (exit ${code ?? 'null'} ${hex}). Preparer: ${preparer}; Java: ${javaExe}; output: ${output}. Log saved to ${prepareLog}. Last output:\n${tail}`;
+    const details = `Resource preparation failed (exit ${code ?? 'null'} ${hex}): ${exitReason(code)}. Preparer: ${preparer}; Java: ${javaExe}; output: ${output}. Log saved to ${prepareLog}. Last output:\n${tail}`;
     await writeFile(prepareLog, [...lines, details].join('\n')).catch(() => {});
     log('[prepare] ' + details);
     throw new LocalizedError('error.server', { details });

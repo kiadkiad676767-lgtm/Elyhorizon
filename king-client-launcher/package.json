@@ -1,7 +1,7 @@
 {
   "name": "king-client-launcher",
   "productName": "King Client",
-  "version": "0.6.5",
+  "version": "0.6.27",
   "description": "King Client – Minecraft Launcher & PvP Client",
   "author": "King Client",
   "license": "MIT",
@@ -10,7 +10,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json && node scripts/build-renderer.mjs",
     "start": "npm run build && node scripts/start.mjs",
-    "dist": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json && node scripts/build-renderer.mjs --minify && electron-builder --win",
+    "dist": "node scripts/build-native.mjs && tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json && node scripts/build-renderer.mjs --minify && electron-builder --win",
     "thumbnails": "npm run build && node scripts/start.mjs scripts/thumbnails.cjs"
   },
   "dependencies": {
@@ -36,6 +36,15 @@
     "files": [
       "dist/**/*",
       "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources",
+        "to": "resources",
+        "filter": [
+          "**/*"
+        ]
+      }
     ],
     "icon": "assets/icon.ico",
     "win": {
