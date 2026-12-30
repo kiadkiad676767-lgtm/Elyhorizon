@@ -19,6 +19,7 @@ import type {
 } from '../shared/types';
 import { averageColor, buildCapeTexture, canUseAsTemplate, canvasToPng, hasTransparency, looksLikeTemplate, type CapeOptions } from './capeart.js';
 import { Dropdown, type DropdownOption } from './dropdown.js';
+import type { Progress, StatusProgress } from '../shared/types';
 import { LogParser } from './log.js';
 import type { ModelJson } from './mcmodel.js';
 import { BACK_SLOTS, PlayerPreview, renderThumbnail, SLOTS } from './preview3d.js';
@@ -258,7 +259,7 @@ function renderPlayButton(): void {
   button.disabled = starting || game.running;
   button.classList.toggle('running', game.running);
   $('play-label').textContent = t(game.running ? 'home.playing' : starting ? 'home.launching' : 'home.launch');
-  if (!starting) $('play-fill').style.width = '0';
+  $('play-fill').style.width = starting ? '60%' : '0%';
 }
 
 async function launch(server?: string): Promise<void> {
@@ -285,12 +286,33 @@ async function launch(server?: string): Promise<void> {
 
 $('play-button').addEventListener('click', () => void launch());
 
+let statusTimer: ReturnType<typeof setInterval> | null = null;
 ez.onProgress((p) => {
-  $('progress').hidden = p === null;
-  if (!p) return;
-  $('progress-stage').textContent = t(p.stage as I18nKey);
-  $('progress-count').textContent = p.total > 1 ? `${p.done} / ${p.total}` : '';
-  $('play-fill').style.width = `${p.total ? Math.round((p.done / p.total) * 100) : 0}%`;
+  if (p === null || typeof p === 'string') {
+    $('progress').hidden = true;
+    statusTimer && clearInterval(statusTimer);
+    statusTimer = null;
+    return;
+  }
+  if ('kind' in p && (p as StatusProgress).kind === 'status' && (p as StatusProgress).text != null) {
+    $('progress-status').textContent = (p as StatusProgress).text;
+    $('progress-status').hidden = false;
+    if (!statusTimer) {
+      statusTimer = setTimeout(() => {
+        statusTimer = null;
+        $('progress-status').hidden = true;
+      }, 700);
+    }
+    return;
+  }
+  $('progress-status').hidden = true;
+  statusTimer && clearTimeout(statusTimer);
+  statusTimer = null;
+  $('progress').hidden = false;
+  const pr = p as Progress;
+  $('progress-stage').textContent = t(pr.stage as I18nKey);
+  $('progress-count').textContent = pr.total > 1 ? `${pr.done} / ${pr.total}` : '';
+  $('play-fill').style.width = `${pr.total ? Math.round((pr.done / pr.total) * 100) : 0}%`;
 });
 
 ez.onGameState((s) => {

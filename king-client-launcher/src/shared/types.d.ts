@@ -53,6 +53,13 @@ export interface Progress {
   total: number;
 }
 
+export interface StatusProgress {
+  kind: 'status';
+  text: string;
+}
+
+export type ProgressOrStatus = Progress | StatusProgress;
+
 export type GameState =
   | { running: false; exitCode?: number | null; crashed?: boolean; lastLines?: string[] }
   | { running: true; version: string };
@@ -229,7 +236,7 @@ export interface EzApi {
   openFolder(kind: 'data' | 'instance' | 'logs', version?: string): Promise<void>;
   windowControl(action: 'minimize' | 'close'): void;
 
-  onProgress(cb: (p: Progress | null) => void): void;
+  onProgress(cb: (p: ProgressOrStatus | null) => void): void;
   onGameState(cb: (s: GameState) => void): void;
   onGameLog(cb: (line: string) => void): void;
   onUpdateState(cb: (s: UpdateState) => void): void;

@@ -1,6 +1,6 @@
 // Brücke zwischen Oberfläche und Hauptprozess: nur diese Funktionen sind für die Webseite erreichbar.
 import { contextBridge, ipcRenderer } from 'electron';
-import type { EzApi } from '../shared/types';
+import type { EzApi, Progress, ProgressOrStatus, StatusProgress } from '../shared/types';
 
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
 
@@ -49,7 +49,10 @@ const api: EzApi = {
   openFolder: (kind, version) => invoke('open-folder', kind, version),
   windowControl: (action) => ipcRenderer.send('window', action),
 
-  onProgress: (cb) => void ipcRenderer.on('progress', (_e, p) => cb(p)),
+  onProgress: (cb) => void ipcRenderer.on('progress', (_e, p: unknown) => {
+    const v = p as Progress | StatusProgress | null;
+    cb(v);
+  }),
   onGameState: (cb) => void ipcRenderer.on('game-state', (_e, s) => cb(s)),
   onGameLog: (cb) => void ipcRenderer.on('game-log', (_e, line) => cb(line)),
   onUpdateState: (cb) => void ipcRenderer.on('updater-state', (_e, s) => cb(s)),

@@ -3,7 +3,7 @@ import type { BrowserWindow } from 'electron';
 import type { ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { LocalizedError } from '../shared/i18n';
-import type { GameState, GameVersion, Progress } from '../shared/types';
+import type { GameState, GameVersion, Progress, ProgressOrStatus } from '../shared/types';
 import { instanceDir, openInstance } from '../core/instances';
 import { selectedAccount } from './accounts';
 import { launchHorizon, type OfflineLaunchOptions } from './horizon';
@@ -46,7 +46,7 @@ export async function play(version: string, win: BrowserWindow, server: string |
   const send = (channel: string, payload: unknown) => {
     if (!win.isDestroyed()) win.webContents.send(channel, payload);
   };
-  const progress = (p: Progress | null) => send('progress', p);
+  const progress = (p: ProgressOrStatus | null) => send('progress', p);
   const log = (line: string) => {
     lastLines.push(line);
     if (lastLines.length > 300) lastLines.shift();
@@ -63,7 +63,7 @@ export async function play(version: string, win: BrowserWindow, server: string |
       const skin = await offlineSkinFile(account);
       offline = { cosmeticsDir: dir, skinPath: skin?.path ?? null, skinSlim: !!skin?.slim };
     }
-    child = await launchHorizon(account.name, server, log, progress, log, offline);
+    child = await launchHorizon(account.name, server, log, progress, log, offline, progress);
   } finally {
     starting = false;
     progress(null);

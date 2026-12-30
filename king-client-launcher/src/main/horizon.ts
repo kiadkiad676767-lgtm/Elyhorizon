@@ -9,7 +9,7 @@ import { freemem, homedir, totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { LocalizedError } from '../shared/i18n';
-import type { Progress } from '../shared/types';
+import type { Progress, ProgressOrStatus } from '../shared/types';
 import { installVersion } from '../core/install';
 import { downloadFile } from '../core/http';
 import { apiUrl, DATA_DIR } from './store';
@@ -244,10 +244,13 @@ export async function launchHorizon(
   progress: (p: Progress) => void,
   onLine: (line: string) => void,
   offline: OfflineLaunchOptions | null = null,
+  onProgress?: (p: ProgressOrStatus) => void,
 ): Promise<ChildProcess> {
   const native = await ensureNativePackage(log, progress);
+  if (onProgress) onProgress({ kind: 'status', text: 'Reading the game files…' });
   const resources = await prepareResources(native, log, progress);
   progress({ stage: 'stage.starting', done: 1, total: 1 });
+  if (onProgress) onProgress({ kind: 'status', text: 'Launching Minecraft…' });
   await mkdir(GAME_DIR, { recursive: true });
   const args = ['--game-dir', GAME_DIR, '--resources', resources, '--name', playerName];
   if (server) args.push('--server', server);
