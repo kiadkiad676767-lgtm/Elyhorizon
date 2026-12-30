@@ -279,8 +279,8 @@ async function launch(server?: string): Promise<void> {
   } catch (e) {
     showError($('play-error'), e);
   } finally {
-    starting = false;
-    renderPlayButton();
+    // The loading state is cleared by onGameState(game-state). Nothing to
+    // do here.
   }
 }
 
@@ -323,6 +323,29 @@ ez.onGameState((s) => {
     $('crash-log').textContent = (s.lastLines ?? []).flatMap((l) => parser.push(l)).join('\n');
     $('crash-box').hidden = false;
     showPage('home');
+  }
+  // If the main process just told us the game is running, clear the loading
+  // state immediately, even if the play() promise had not resolved yet.
+  if (s.running && starting) {
+    starting = false;
+    renderPlayButton();
+  }
+  // Likewise, if a launch attempt failed and the main process later re-shows
+  // the window with running=false, exit the launch state so the play button
+  // comes back (prevents the launcher from staying on the loading screen
+  // when the native client cannot start).
+  if (!s.running && starting) {
+    starting = false;
+    renderPlayButton();
+  }
+  // Clear the loading state when the main process sends game-state.
+  if (s.running && starting) {
+    starting = false;
+    renderPlayButton();
+  }
+  if (!s.running && starting) {
+    starting = false;
+    renderPlayButton();
   }
 });
 $('crash-close').addEventListener('click', () => ($('crash-box').hidden = true));

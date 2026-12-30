@@ -76,6 +76,16 @@ function createWindow(): void {
     startupLog(`loadFile failed: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
     showWindow();
   });
+  // If the renderer hangs before the first paint, force the window visible
+  // after a longer timeout so the user is not stuck behind a zero-size or
+  // hidden window.
+  setTimeout(showWindow, 6000);
+  // After the full startup sequence, make sure the window is visible even if
+  // the renderer never painted.
+  setTimeout(() => {
+    if (!win || win.isDestroyed()) return;
+    if (!win.isVisible()) showWindow();
+  }, 12000);
 }
 
 function mainWindow(): BrowserWindow {
@@ -116,7 +126,7 @@ async function pickImage(): Promise<string | null> {
       });
   const file = result.filePaths[0];
   if (result.canceled || !file) return null;
-  const type = IMAGE_TYPES[file.split('.').pop()?.toLowerCase() ?? ''];
+  const type = IMAGE_TYPES[file.split('.').pop()?.toLowerCase() ?? ''] ?? null;
   if (!type) throw new LocalizedError('cosmetics.imageError');
   if ((await stat(file)).size > 15 * 1024 * 1024) throw new LocalizedError('cosmetics.imageTooBig');
   return `data:${type};base64,${(await readFile(file)).toString('base64')}`;
