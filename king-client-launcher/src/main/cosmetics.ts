@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { LocalizedError, translate, type Lang } from '../shared/i18n';
 import type { Cosmetic, CosmeticSlot, CosmeticsState, Equipment, NewsItem, Rarity } from '../shared/types';
 import { fetchJson, HttpError, postJson } from '../core/http';
+import { isWorkerSkinPng } from '../core/skinPng';
 import { joinSession } from '../core/microsoft';
 import {
-  OfflineWorkerAuthError,
   signInOfflineWorker,
   type OfflineWorkerResponse,
 } from '../core/offlineWorkerAuth';
@@ -31,8 +31,11 @@ interface UnlockEntry {
   id: string;
   slot: string;
   name?: string;
+  names?: Record<string, string>;
   unlocked?: boolean;
   unlocks_at?: string | null;
+  hash?: string;
+  locked?: boolean;
 }
 
 interface WorkerPart {
@@ -59,12 +62,26 @@ interface WorkerItem {
   parts?: WorkerPart[];
   animations?: WorkerAnimation[];
   texture?: { png?: string; width?: number; height?: number };
+  animation?: {
+    png?: string;
+    frameWidth?: number;
+    frameHeight?: number;
+    frames?: number;
+    frameMs?: number;
+  };
+  aura?: { at?: string; alpha?: number; glow?: boolean };
+  emote?: {
+    length: number;
+    blend?: number;
+    tracks: { part: string; keys: { t: number; rotation: [number, number, number]; ease?: string }[] }[];
+  };
 }
 
 interface MeResponse {
   owned?: string[];
   equipped?: Record<string, unknown>;
   emotes?: string[];
+  skin?: string | null;
 }
 
 interface ModelPart {
@@ -75,10 +92,19 @@ interface ModelPart {
 }
 
 interface ModelJson {
-  attach: 'head' | 'body';
+  attach: 'head' | 'body' | 'feet';
   textureWidth: number;
   textureHeight: number;
   parts: ModelPart[];
+  aura?: { alpha: number; glow: boolean };
+  capeAnimation?: {
+    textureUrl: string;
+    frameWidth: number;
+    frameHeight: number;
+    frames: number;
+    frameMs: number;
+  };
+  emote?: WorkerItem['emote'];
 }
 
 interface CachedItem {
@@ -94,6 +120,7 @@ interface CachedItem {
 const sessions = new Map<string, { token: string; expiresAt: number }>();
 const itemCaches = new Map<string, Map<string, CachedItem>>();
 const unlockCaches = new Map<string, Map<string, UnlockEntry>>();
+const emoteSelections = new Map<string, string | null>();
 
 function cacheFor(base: string): Map<string, CachedItem> {
   let cache = itemCaches.get(base);
@@ -136,7 +163,8 @@ function convertModel(item: WorkerItem, texture: { width: number; height: number
     const out: ModelPart = {
       name: part.name,
       cubes: (part.cubes ?? []).map((cube) => ({
-        from: cube.origin,
+        // Head/body parts are bone-local. The player root is 24 pixels above the feet.
+        from: [cube.origin[0], cube.origin[1] + (item.slot === 'aura' ? 24 : 0), cube.origin[2]],
         size: cube.size,
         uv: cube.uv,
         inflate: cube.inflate ?? 0,
@@ -157,35 +185,47 @@ function convertModel(item: WorkerItem, texture: { width: number; height: number
     return out;
   };
   return {
-    attach,
+    attach: item.slot === 'aura' ? 'feet' : attach,
     textureWidth: texture.width,
     textureHeight: texture.height,
     parts: (item.parts ?? []).map(convertPart),
+    ...(item.aura
+      ? { aura: { alpha: Math.max(0, Math.min(1, item.aura.alpha ?? 1)), glow: item.aura.glow === true } }
+      : {}),
+    ...(item.animation?.png
+      ? {
+          capeAnimation: {
+            textureUrl: `data:image/png;base64,${item.animation.png.replace(/^data:image\/png;base64,/, '')}`,
+            frameWidth: item.animation.frameWidth ?? 80,
+            frameHeight: item.animation.frameHeight ?? 128,
+            frames: Math.max(1, item.animation.frames ?? 1),
+            frameMs: Math.max(1, item.animation.frameMs ?? 40),
+          },
+        }
+      : {}),
+    ...(item.emote ? { emote: item.emote } : {}),
   };
 }
 
 async function loadItem(base: string, entry: UnlockEntry): Promise<CachedItem> {
   const cache = cacheFor(base);
   const cached = cache.get(entry.id);
-  if (cached) return cached;
-
-  let raw: WorkerItem | null = null;
-  try {
-    raw = await fetchJson<WorkerItem>(`${base}/v1/items/${encodeURIComponent(entry.id)}`);
-  } catch {
-    // 404: the catalogue keeps the item and the UI shows a placeholder.
-    raw = null;
+  if (cached) {
+    cached.entry = entry;
+    return cached;
   }
+
+  const raw = await fetchJson<WorkerItem>(`${base}/v1/items/${encodeURIComponent(entry.id)}`);
   let textureUrl = '';
   let model: ModelJson | null = null;
-  const names = convertNames(raw?.names, entry.name);
+  const names = convertNames(raw?.names ?? entry.names, entry.name);
   if (raw) {
-    const png = raw.texture?.png ?? '';
+    const png = (raw.texture?.png ?? '').replace(/^data:image\/png;base64,/, '');
     const bytes = Buffer.from(png, 'base64');
     const size = raw.texture?.width && raw.texture?.height ? { width: raw.texture.width, height: raw.texture.height } : pngSize(bytes);
     textureUrl = png ? `data:image/png;base64,${png}` : '';
     const attach = raw.bone === 'head' || entry.slot === 'head' ? 'head' : 'body';
-    if (entry.slot !== 'emote' && textureUrl && raw.parts?.length) model = convertModel(raw, size, attach);
+    if ((entry.slot === 'emote' || textureUrl) && (raw.parts?.length || raw.emote)) model = convertModel(raw, size, attach);
   }
   const item: CachedItem = { entry, raw, model, textureUrl, names };
   cache.set(entry.id, item);
@@ -196,6 +236,13 @@ async function fetchUnlocks(base: string): Promise<UnlockEntry[]> {
   const raw = await fetchJson<UnlockEntry[] | { items?: UnlockEntry[] }>(`${base}/unlocks`);
   const list = Array.isArray(raw) ? raw : raw?.items ?? [];
   return list.filter((e) => e && typeof e.id === 'string' && SLOTS.includes(e.slot as CosmeticSlot));
+}
+
+async function fetchCatalogue(base: string): Promise<UnlockEntry[]> {
+  const response = await fetchJson<{ items?: UnlockEntry[] }>(`${base}/v1/catalogue`);
+  return (response.items ?? []).filter((item) =>
+    item && typeof item.id === 'string' && SLOTS.includes(item.slot as CosmeticSlot),
+  );
 }
 
 function parseEquipped(value: unknown): Equipment {
@@ -221,6 +268,7 @@ function httpDetails(e: unknown): string {
 }
 
 function failure(e: unknown): LocalizedError {
+  if (e instanceof HttpError) return new LocalizedError('error.server', { details: httpDetails(e) });
   if (e instanceof LocalizedError) return e;
   return new LocalizedError('error.server', { details: httpDetails(e) });
 }
@@ -250,13 +298,7 @@ export async function cosmeticsSession(account: StoredAccount): Promise<string> 
       token = auth.session;
       expiresIn = auth.expiresIn;
     } catch (e) {
-      if (
-        e instanceof OfflineWorkerAuthError ||
-        (e instanceof HttpError && [401, 403, 409].includes(e.status))
-      ) {
-        throw new LocalizedError('error.offlineWorker');
-      }
-      throw e;
+      throw failure(e);
     }
   } else {
     const accessToken = await validMinecraftToken(account);
@@ -313,20 +355,52 @@ export async function cosmeticsState(): Promise<CosmeticsState> {
   const earlyCustomCape = selectedAccount()?.type === 'offline' && selectedAccount()?.offlineCapePng
     ? `data:image/png;base64,${selectedAccount()!.offlineCapePng}`
     : null;
-  if (!base) return { online: false, catalog: [], equipped: parseEquipped(null), customCape: earlyCustomCape, error: t('cosmetics.noServer'), owned: [] };
+  if (!base) return { online: false, catalog: [], equipped: parseEquipped(null), skin: null, customCape: earlyCustomCape, error: t('cosmetics.noServer'), owned: [] };
 
   let entries: UnlockEntry[];
+  let unlocks: UnlockEntry[] = [];
+  let stateError: string | null = null;
   try {
-    entries = await fetchUnlocks(base);
-    unlockCaches.set(base, new Map(entries.map((e) => [e.id, e])));
-  } catch {
-    return { online: false, catalog: [], equipped: parseEquipped(null), customCape: earlyCustomCape, error: t('cosmetics.offline'), owned: [] };
+    [entries, unlocks] = await Promise.all([fetchCatalogue(base), fetchUnlocks(base)]);
+  } catch (e) {
+    const message = failure(e);
+    return {
+      online: false,
+      catalog: [],
+      equipped: parseEquipped(null),
+      skin: null,
+      customCape: earlyCustomCape,
+      error: translate(getSettings().language, message.key, message.params),
+      owned: [],
+    };
   }
-
-  const loaded = await Promise.all(entries.map((e) => loadItem(base, e)));
+  const unlockById = new Map(unlocks.map((entry) => [entry.id, entry]));
+  entries = entries.map((entry) => ({
+    ...unlockById.get(entry.id),
+    ...entry,
+    unlocks_at: entry.unlocks_at ?? unlockById.get(entry.id)?.unlocks_at ?? null,
+  }));
+  unlockCaches.set(base, new Map(entries.map((e) => [e.id, e])));
+  const loadedResults = await Promise.allSettled(entries.map((e) => loadItem(base, e)));
+  const loaded = loadedResults.map((result, index) => {
+    if (result.status === 'fulfilled') return result.value;
+    stateError ??= translate(
+      getSettings().language,
+      failure(result.reason).key,
+      failure(result.reason).params,
+    );
+    return {
+      entry: entries[index],
+      raw: null,
+      model: null,
+      textureUrl: '',
+      names: convertNames(entries[index].names, entries[index].name),
+    } satisfies CachedItem;
+  });
   let owned: string[] = [];
   let equipped = parseEquipped(null);
-  let error: string | null = null;
+  let skin: import('../shared/types').SkinInfo | null = null;
+  let error: string | null = stateError;
   const selected = selectedAccount();
   const customCape = selected?.type === 'offline' && selected.offlineCapePng
     ? `data:image/png;base64,${selected.offlineCapePng}`
@@ -339,24 +413,46 @@ export async function cosmeticsState(): Promise<CosmeticsState> {
       const me = await workerFetch<MeResponse>('GET', '/v1/me');
       owned = Array.isArray(me.owned) ? me.owned.filter((x): x is string => typeof x === 'string') : [];
       equipped = parseEquipped(me.equipped);
+      if (emoteSelections.has(account.id)) equipped.emote = emoteSelections.get(account.id) ?? null;
+      if (typeof me.skin === 'string') {
+        const path = me.skin;
+        if (/^\/v1\/skin\/[0-9a-f-]+$/i.test(path)) {
+          const response = await fetch(`${base}${path}`, { headers: { 'User-Agent': 'KingClient' } });
+          if (!response.ok) throw new HttpError(response.status, `${base}${path}`, await response.text().catch(() => ''));
+          const image = Buffer.from(await response.arrayBuffer());
+          skin = { dataUrl: `data:image/png;base64,${image.toString('base64')}`, slim: false };
+        }
+      }
     } catch (e) {
-      error = e instanceof LocalizedError ? translate(getSettings().language, e.key, e.params) : t('error.server', { details: httpDetails(e) });
+      error =
+        e instanceof HttpError
+          ? t('error.server', { details: httpDetails(e) })
+          : e instanceof LocalizedError
+            ? translate(getSettings().language, e.key, e.params)
+            : t('error.server', { details: httpDetails(e) });
     }
   }
   const ownedSet = new Set(owned);
-  const catalog: Cosmetic[] = loaded.map((item) => ({
-    id: item.entry.id,
-    type: item.entry.slot as CosmeticSlot,
-    rarity: 'common' as Rarity,
-    names: item.names,
-    textureUrl: item.textureUrl,
-    modelUrl: item.model ? 'horizon' : null,
-    thumbnailUrl: null,
-    locked: !ownedSet.has(item.entry.id),
-    unlocksAt: item.entry.unlocks_at ?? null,
-    owned: ownedSet.has(item.entry.id),
-  }));
-  return { online: true, catalog, equipped, customCape, error, owned };
+  const catalog: Cosmetic[] = loaded.map((item) => {
+    const owned = ownedSet.has(item.entry.id);
+    const locked =
+      item.entry.locked ??
+      (typeof item.entry.unlocked === 'boolean' ? !item.entry.unlocked : !owned);
+    return {
+      id: item.entry.id,
+      type: item.entry.slot as CosmeticSlot,
+      rarity: 'common' as Rarity,
+      names: item.names,
+      textureUrl: item.textureUrl,
+      modelUrl: item.model ? 'horizon' : null,
+      thumbnailUrl: null,
+      locked,
+      unlocked: item.entry.unlocked ?? !locked,
+      unlocksAt: item.entry.unlocks_at ?? null,
+      owned,
+    };
+  });
+  return { online: true, catalog, equipped, skin, customCape, error, owned };
 }
 
 /** 3D model of an item, converted from the Worker's Horizon format. */
@@ -380,12 +476,13 @@ export async function cosmeticModel(id: string): Promise<unknown> {
 export async function equip(slot: CosmeticSlot, id: string | null): Promise<CosmeticsState> {
   if (!SLOTS.includes(slot)) throw new LocalizedError('error.server', { details: `unknown slot ${slot}` });
   if (slot === 'emote') {
-    if (id === null) return cosmeticsState();
     try {
       await workerFetch('POST', '/v1/emote', { emote: id });
     } catch (e) {
       throw failure(e);
     }
+    const account = selectedAccount();
+    if (account) emoteSelections.set(account.id, id);
     const state = await cosmeticsState();
     state.equipped.emote = id;
     return state;
@@ -407,7 +504,30 @@ export async function redeem(code: string): Promise<CosmeticsState> {
   try {
     await workerFetch('POST', '/redeem', { code: trimmed });
   } catch (e) {
-    if (e instanceof HttpError && [400, 404, 409, 410, 422].includes(e.status)) throw new LocalizedError('error.invalidCode');
+    throw failure(e);
+  }
+  return cosmeticsState();
+}
+
+/** Uploads a checked skin PNG to the selected Worker account. */
+export async function uploadSkin(png: string): Promise<CosmeticsState> {
+  const encoded = png.replace(/^data:image\/png;base64,/, '');
+  const bytes = Buffer.from(encoded, 'base64');
+  if (bytes.toString('base64') !== encoded || !isWorkerSkinPng(bytes)) {
+    throw new LocalizedError('error.invalidWardrobeSkin');
+  }
+  try {
+    await workerFetch('POST', '/v1/skin', { png: encoded });
+  } catch (e) {
+    throw failure(e);
+  }
+  return cosmeticsState();
+}
+
+export async function deleteSkin(): Promise<CosmeticsState> {
+  try {
+    await workerFetch('DELETE', '/v1/skin');
+  } catch (e) {
     throw failure(e);
   }
   return cosmeticsState();

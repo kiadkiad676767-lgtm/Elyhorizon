@@ -349,6 +349,7 @@ export async function launchHorizon(
   const args = ['--game-dir', GAME_DIR, '--resources', resources, '--name', playerName];
   if (server) args.push('--server', server);
   const env: NodeJS.ProcessEnv = { ...process.env, HORIZON_COSMETICS: '1' };
+  env.HORIZON_NO_DISCORD = '1';
   delete env.HORIZON_COSMETICS_LOCAL;
   delete env.HORIZON_COSMETICS_API;
   delete env.HORIZON_OFFLINE_SKIN;

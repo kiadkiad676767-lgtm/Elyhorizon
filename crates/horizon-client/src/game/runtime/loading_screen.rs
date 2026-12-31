@@ -106,12 +106,15 @@ impl Loading {
             .map_or([1280, 720], |o| o.window_size)
             .map(f64::from);
         self.fullscreen = horizon_client::window::FullscreenState::new(fullscreen);
-        let attributes =
-            horizon_client::window::with_icon(Window::default_attributes().with_title("Horizon"));
-        // Wayland names the window by its app id, which the horizon.desktop entry matches.
+        let attributes = horizon_client::window::with_icon(
+            Window::default_attributes().with_title("King Client"),
+        );
+        // Wayland names the window by its app id.
         #[cfg(target_os = "linux")]
         let attributes = winit::platform::wayland::WindowAttributesExtWayland::with_name(
-            attributes, "horizon", "horizon",
+            attributes,
+            "king-client",
+            "King Client",
         );
         // `--offscreen` renders into a texture: its window would only show white.
         let window_step = startup::step("window.create");

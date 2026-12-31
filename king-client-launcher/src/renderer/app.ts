@@ -527,7 +527,7 @@ function currentAccount() {
 function renderSkinActions(): void {
   const actions = $('skin-actions');
   if (!actions) return;
-  actions.hidden = currentAccount()?.type !== 'offline';
+  actions.hidden = !currentAccount();
 }
 
 function renderAccounts(): void {
@@ -652,10 +652,13 @@ $('offline-login-form').addEventListener('submit', async (e) => {
 
 $('skin-change').addEventListener('click', async () => {
   try {
-    const skin = await ez.pickOfflineSkin();
-    if (!skin) return;
+    const dataUrl = await ez.pickSkinImage();
+    if (!dataUrl) return;
+    cosmetics = await ez.uploadSkin(dataUrl.replace(/^data:image\/png;base64,/, ''));
     skinVersion++;
-    await refreshCosmetics();
+    renderCosmetics();
+    await syncPreview(preview);
+    await syncPreview(homePreview);
     toast(t('cosmetics.skinSet'));
   } catch (err) {
     showError($('cosmetics-error'), err);
@@ -663,9 +666,12 @@ $('skin-change').addEventListener('click', async () => {
 });
 $('skin-reset').addEventListener('click', async () => {
   try {
-    await ez.clearOfflineSkin();
+    cosmetics = await ez.deleteSkin();
+    if (currentAccount()?.type === 'offline') await ez.clearOfflineSkin();
     skinVersion++;
-    await refreshCosmetics();
+    renderCosmetics();
+    await syncPreview(preview);
+    await syncPreview(homePreview);
     toast(t('cosmetics.skinReset'));
   } catch (err) {
     showError($('cosmetics-error'), err);
@@ -1021,7 +1027,10 @@ async function showOn(target: PlayerPreview | null, slot: CosmeticSlot, id: stri
   const token = (tokens[slot] = (tokens[slot] ?? 0) + 1);
   const item = findCosmetic(id);
   try {
-    if (slot === 'cape') {
+    if (slot === 'emote') {
+      const json = item?.modelUrl ? await model(item.id) : null;
+      if (token === tokens[slot]) target.playEmote(json?.emote ?? null);
+    } else if (slot === 'cape') {
       if (token === tokens[slot]) await target.setCape(item?.textureUrl ?? null);
     } else {
       const json = item?.modelUrl ? await model(item.id) : null;
@@ -1034,9 +1043,13 @@ async function showOn(target: PlayerPreview | null, slot: CosmeticSlot, id: stri
 
 async function syncPreview(target: PlayerPreview | null): Promise<void> {
   if (!target) return;
-  if (appliedSkin.get(target) !== skinVersion) {
-    appliedSkin.set(target, skinVersion);
-    await target.setSkin(await ez.skin().catch(() => ({ dataUrl: null, slim: false })));
+  const version = skinVersion;
+  if (appliedSkin.get(target) !== version) {
+    const skin = cosmetics?.skin ?? await ez.skin().catch(() => ({ dataUrl: null, slim: false }));
+    if (version === skinVersion) {
+      appliedSkin.set(target, version);
+      await target.setSkin(skin);
+    }
   }
   for (const slot of SLOTS) void showOn(target, slot, cosmetics?.equipped[slot] ?? null);
 }
@@ -1123,7 +1136,11 @@ function renderCosmetics(): void {
     const rarityLabel = item?.custom ? t('cosmetics.custom') : null;
     const unlockText = item?.locked && item.unlocksAt
       ? t('cosmetics.unlocksAt', { date: new Date(item.unlocksAt).toLocaleDateString(lang, { year: 'numeric', month: 'short', day: 'numeric' }) })
-      : item?.locked ? t('cosmetics.notOwned') : null;
+      : item?.locked
+        ? t('cosmetics.locked')
+        : item?.unlocked || item?.owned
+          ? t('cosmetics.unlocked')
+          : item ? t('cosmetics.notOwned') : null;
     const el = h(
       'button',
       {
@@ -1140,8 +1157,9 @@ function renderCosmetics(): void {
     el.addEventListener('mouseenter', () => void showOn(preview, slot, id));
     el.addEventListener('mouseleave', () => void showOn(preview, slot, cosmetics?.equipped[slot] ?? null));
     el.addEventListener('click', async () => {
+      if (item) void showOn(preview, slot, id);
       if (item && !item.owned) {
-        showError($('cosmetics-error'), unlockText ?? t('cosmetics.notOwned'));
+        showError($('cosmetics-error'), item.unlocked ? t('cosmetics.notOwned') : unlockText ?? t('cosmetics.notOwned'));
         return;
       }
       try {

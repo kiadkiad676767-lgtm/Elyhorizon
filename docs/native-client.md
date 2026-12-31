@@ -478,12 +478,16 @@ paths; a LAN host and guest; the switch; a Discord started after the game).
 `DISCORD_APP_ID` is Discord's "Horizon" application, whose `horizon` image is
 the large one; there are no game-mode images yet.
 
-The King Client Electron launcher also sends Rich Presence while its game is
-running. It defaults to the public Horizon application and image because this
-repository has no King Client Discord application or registered image asset.
-Set `KINGCLIENT_DISCORD_APP_ID` and `KINGCLIENT_DISCORD_IMAGE_KEY` in the
-launcher's process environment to use an application and image registered for
-King Client; the application name and logo come from that Discord application.
+The King Client Electron launcher sends Rich Presence while its window is open:
+it reports the launcher menus or the game, and includes the selected player
+name. It disables the game's native presence for launcher-started sessions to
+avoid two clients competing to set activity. The launcher uses the public
+Horizon application ID by default and requests the `kingclient` image key.
+That key must be uploaded to a King Client Discord application before it can
+show the King Client logo. Set `KINGCLIENT_DISCORD_APP_ID` and
+`KINGCLIENT_DISCORD_IMAGE_KEY` in the launcher's process environment to use
+assets registered for King Client; Discord displays the application's own name
+and logo.
 
 ### Play on another of your machines
 

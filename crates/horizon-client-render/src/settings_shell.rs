@@ -460,6 +460,7 @@ pub(crate) struct RowView<'a> {
     pub(crate) name: &'a str,
     pub(crate) value: Option<&'a str>,
     pub(crate) switch: Option<bool>,
+    pub(crate) settings: bool,
     pub(crate) slider: Option<f32>,
     /// Can be used now.
     pub(crate) live: bool,
@@ -482,6 +483,7 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
         name,
         value,
         switch,
+        settings,
         slider,
         live,
         hover,
@@ -584,6 +586,9 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
                 );
             }
         }
+        if settings {
+            draw_settings_icon(batch, atlas, module_settings_rect(cols, y), active);
+        }
         if let Some(tag) = tag {
             let tx = start - 6.0 - atlas.font.width(tag);
             batch.text_styled(
@@ -595,6 +600,7 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
                 true,
             );
         }
+
         // The name, cut short before the control and its tag where a translation runs long.
         let shown = Text::literal(style::fit(atlas, name, start - 6.0 - tag_w - left));
         batch.text_styled(atlas, &shown, left, ty, color, true);
@@ -607,6 +613,38 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
             style::WHITE,
         );
     }
+}
+
+/// The settings action beside a module's tick box.
+fn module_settings_rect(cols: &Columns, y: f32) -> [f32; 4] {
+    let (x, w) = cols.track();
+    [x + w - 34.0, y + 2.0, 16.0, 16.0]
+}
+
+fn draw_settings_icon(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4], active: bool) {
+    let [x, y, _, _] = rect;
+    let color = if active {
+        style::accent()
+    } else {
+        style::soft()
+    };
+    if active {
+        style::fill(batch, atlas, rect, style::hover());
+    }
+    for tooth in [
+        [x + 6.0, y + 1.0, 4.0, 2.0],
+        [x + 6.0, y + 13.0, 4.0, 2.0],
+        [x + 1.0, y + 6.0, 2.0, 4.0],
+        [x + 13.0, y + 6.0, 2.0, 4.0],
+        [x + 2.0, y + 2.0, 3.0, 2.0],
+        [x + 11.0, y + 2.0, 3.0, 2.0],
+        [x + 2.0, y + 12.0, 3.0, 2.0],
+        [x + 11.0, y + 12.0, 3.0, 2.0],
+        [x + 4.0, y + 4.0, 8.0, 8.0],
+    ] {
+        style::fill(batch, atlas, tooth, color);
+    }
+    style::fill(batch, atlas, [x + 7.0, y + 7.0, 2.0, 2.0], style::edge());
 }
 
 /// A binding's reset button, at the end of its row at `y`.
@@ -1097,6 +1135,8 @@ const SCROLL_RATE: f32 = 18.0;
 pub(crate) enum Value {
     /// A tick box.
     Switch(bool),
+    /// A tick box with a separate settings action beside it.
+    Module(bool),
     /// A value stepped between `<` `>`, as it reads now: a press steps it on, a Shift press back,
     /// and focused, Left and Right do the same.
     Choice(String),
@@ -1300,7 +1340,7 @@ impl<R> Row<R> {
     /// Its value as text, where it has one.
     fn value_text(&self) -> Option<String> {
         match &self.value {
-            Value::Switch(on) => Some(if *on {
+            Value::Switch(on) | Value::Module(on) => Some(if *on {
                 lang::get_or("On", "On")
             } else {
                 lang::get_or("Off", "Off")
@@ -1397,6 +1437,10 @@ pub(crate) trait Screen {
     fn stamp(&self, s: &Settings) -> u64;
     /// A row was pressed (`back`: Shift held); the shell has played the click.
     fn press(&mut self, s: &mut Settings, row: Self::Row, back: bool) -> Vec<Output>;
+    /// The settings icon on a module row was pressed.
+    fn configure(&mut self, _s: &mut Settings, _row: Self::Row) -> Vec<Output> {
+        Vec::new()
+    }
     /// A press (A, Enter, a click, not Left or Right nor a Shift press) on a choice row: `None`
     /// steps it as Right does; a screen with a list of its values opens it here.
     fn choose(&mut self, _s: &mut Settings, _row: Self::Row) -> Option<Vec<Output>> {
@@ -2281,9 +2325,10 @@ impl<S: Screen> Shell<S> {
             name: &row.name,
             value: value.as_deref(),
             switch: match row.value {
-                Value::Switch(on) => Some(on),
+                Value::Switch(on) | Value::Module(on) => Some(on),
                 _ => None,
             },
+            settings: matches!(row.value, Value::Module(_)),
             slider: match row.value {
                 Value::Slider { position, .. } => Some(position),
                 _ => None,
@@ -2583,6 +2628,11 @@ impl<S: Screen + Default> Hosted for Shell<S> {
             return Vec::new();
         };
         self.focus = Some(Target::Row(row.id));
+        if matches!(row.value, Value::Module(_)) && at(module_settings_rect(&cols, row_y)) {
+            let outputs = self.screen.configure(s, row.id);
+            self.did(&outputs);
+            return outputs;
+        }
         if row.binding().is_some_and(|b| b.reset == Reset::Changed) && at(reset_rect(&cols, row_y))
         {
             return self.reset(s, row.id);

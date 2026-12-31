@@ -16,7 +16,6 @@ const ABOUT: &str = "king.modules.tooltip";
 const MODS: &str = "horizon.pages.mods";
 const ZOOM: &str = "horizon.extras.zoom";
 const ZOOM_INSTALL: &str = "horizon.extras.zoom_mod_install";
-const MOD_SETTINGS: &str = "horizon.mods.settings";
 /// Its descriptions run long, as tooltips they were: most need more than two lines.
 const NOTE_LINES: usize = 5;
 /// The official native mod that took over from the Zoom extra (#8713).
@@ -29,8 +28,6 @@ pub(crate) enum ExtraRow {
     HudEditor,
     /// The Zoom mod, at this place among the installed ones, on or off.
     Zoom(usize),
-    /// Its own settings page.
-    ZoomSettings(usize),
     /// It isn't installed: where to get it. A note, not a button: Options > Mods already has the
     /// one way into the Mods page (`every_setting_and_page_is_reached_from_one_place`).
     ZoomInstall,
@@ -66,7 +63,6 @@ fn label_text(label: Label) -> String {
         Label::Value(text) => text,
     }
 }
-
 /// The page's group named `name`, made at the end if it has none.
 fn group_named<'a>(
     groups: &'a mut Vec<Group<ExtraRow>>,
@@ -157,10 +153,15 @@ fn steps(page: usize, r: usize) -> bool {
 
 fn item_row(item: Item, s: &Settings) -> Row<ExtraRow> {
     let e = &s.extras;
-    let value = match (item.key_name(), item.switch(e)) {
-        (Some(key), _) => Value::Binding(Binding::key(key, item.value(e))),
-        (None, Some(on)) => Value::Switch(on),
-        (None, None) => Value::Choice(item.value(e)),
+    let value = match item {
+        Item::Pvp(opt) if module_has_settings(opt) => {
+            Value::Module(opt.switch(&e.pvp).unwrap_or(false))
+        }
+        _ => match (item.key_name(), item.switch(e)) {
+            (Some(key), _) => Value::Binding(Binding::key(key, item.value(e))),
+            (None, Some(on)) => Value::Switch(on),
+            (None, None) => Value::Choice(item.value(e)),
+        },
     };
     // A setting of a switch that is off does nothing, so it is greyed out.
     let live = item
@@ -184,14 +185,21 @@ fn zoom_rows(s: &Settings) -> Vec<Row<ExtraRow>> {
     };
     let about = installed[i].problem.as_ref();
     let about = about.unwrap_or(&installed[i].description).clone();
-    let on = Value::Switch(s.mods.is_on(i));
-    let mut rows = vec![Row::new(ExtraRow::Zoom(i), lang::get(ZOOM), on).about(about)];
-    let page = installed[i].native.as_ref();
-    if page.is_some_and(|page| !page.mappings.is_empty() || !page.settings.is_empty()) {
-        let name = lang::get(MOD_SETTINGS);
-        rows.push(Row::new(ExtraRow::ZoomSettings(i), name, Value::Press));
-    }
-    rows
+    vec![
+        Row::new(
+            ExtraRow::Zoom(i),
+            lang::get(ZOOM),
+            Value::Module(s.mods.is_on(i)),
+        )
+        .about(about),
+    ]
+}
+
+fn module_has_settings(opt: crate::pvp::Opt) -> bool {
+    crate::pvp::rows()
+        .into_iter()
+        .filter_map(Result::ok)
+        .any(|candidate| candidate != opt && candidate.parent() == Some(opt))
 }
 
 /// The page itself holds nothing: everything it shows is in the settings.
@@ -301,15 +309,23 @@ impl Screen for ExtrasScreen {
                 s.mods.toggle(i);
                 vec![Output::Event(Event::Changed)]
             }
-            ExtraRow::ZoomSettings(i) => vec![
-                Output::Event(Event::ButtonClick),
-                Output::Push(Page::NativeMod(i)),
-                Output::Event(Event::NativeSettings(i)),
-            ],
             ExtraRow::ZoomInstall => Vec::new(),
             ExtraRow::Added(page, r) => {
                 act(page, r, if back { Act::PressBack } else { Act::Press })
             }
+        }
+    }
+    fn configure(&mut self, _s: &mut Settings, row: ExtraRow) -> Vec<Output> {
+        match row {
+            ExtraRow::Item(Item::Pvp(opt)) if module_has_settings(opt) => {
+                vec![Output::Event(Event::ButtonClick), Output::Push(Page::Pvp)]
+            }
+            ExtraRow::Zoom(i) => vec![
+                Output::Event(Event::ButtonClick),
+                Output::Push(Page::NativeMod(i)),
+                Output::Event(Event::NativeSettings(i)),
+            ],
+            _ => Vec::new(),
         }
     }
     fn slide(&mut self, _s: &mut Settings, row: ExtraRow, position: f32) {
