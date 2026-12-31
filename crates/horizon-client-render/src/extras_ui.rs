@@ -28,11 +28,34 @@ pub(crate) enum ExtraRow {
     HudEditor,
     /// The Zoom mod, at this place among the installed ones, on or off.
     Zoom(usize),
+    /// An installed native mod surfaced in the King Modules menu.
+    NativeMod(usize, ModuleCategory),
     /// It isn't installed: where to get it. A note, not a button: Options > Mods already has the
     /// one way into the Mods page (`every_setting_and_page_is_reached_from_one_place`).
     ZoomInstall,
     /// Row `.1` of the section registered page `.0` adds (`Place::Extras`).
     Added(usize, usize),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ModuleCategory {
+    #[default]
+    All,
+    Hud,
+    Visual,
+    Player,
+}
+
+impl ModuleCategory {
+    fn title(self) -> String {
+        let (key, fallback) = match self {
+            Self::All => ("king.modules.category.all", "All"),
+            Self::Hud => ("king.modules.category.hud", "HUD"),
+            Self::Visual => ("king.modules.category.visual", "Visual"),
+            Self::Player => ("king.modules.category.player", "Player"),
+        };
+        lang::get_or(key, fallback)
+    }
 }
 
 #[cfg(test)]
@@ -195,6 +218,45 @@ fn zoom_rows(s: &Settings) -> Vec<Row<ExtraRow>> {
     ]
 }
 
+fn native_mod_rows(s: &Settings) -> Vec<Row<ExtraRow>> {
+    s.mods
+        .installed
+        .iter()
+        .enumerate()
+        .filter_map(|(index, installed)| {
+            let native = installed.native.as_ref()?;
+            if installed.id == ZOOM_ID || installed.dev {
+                return None;
+            }
+            let category = match installed.id.as_str() {
+                "fps_overlay" | "keystrokes" | "minimap" => ModuleCategory::Hud,
+                "zoom" | "fullbright" | "dynamic_lights" => ModuleCategory::Visual,
+                _ => ModuleCategory::Player,
+            };
+            let has_settings = !native.settings.is_empty();
+            let value = if has_settings {
+                Value::Module(s.mods.is_on(index))
+            } else {
+                Value::Switch(s.mods.is_on(index))
+            };
+            let about = installed
+                .problem
+                .as_ref()
+                .unwrap_or(&installed.description)
+                .clone();
+            Some(
+                Row::new(
+                    ExtraRow::NativeMod(index, category),
+                    installed.title.clone(),
+                    value,
+                )
+                .about(about)
+                .live(installed.problem.is_none()),
+            )
+        })
+        .collect()
+}
+
 fn module_has_settings(opt: crate::pvp::Opt) -> bool {
     crate::pvp::rows()
         .into_iter()
@@ -216,11 +278,74 @@ impl ExtrasScreen {
     }
 }
 
+fn module_category(row: &Row<ExtraRow>) -> ModuleCategory {
+    match row.id {
+        ExtraRow::Zoom(_) => ModuleCategory::Visual,
+        ExtraRow::NativeMod(_, category) => category,
+        ExtraRow::HudEditor => ModuleCategory::Hud,
+        ExtraRow::Item(Item::Pvp(opt)) => match opt {
+            crate::pvp::Opt::Crosshair
+            | crate::pvp::Opt::Outline
+            | crate::pvp::Opt::Hit
+            | crate::pvp::Opt::FireLower
+            | crate::pvp::Opt::ShieldSize
+            | crate::pvp::Opt::TotemSize
+            | crate::pvp::Opt::GlintColour
+            | crate::pvp::Opt::ClearWater
+            | crate::pvp::Opt::ClearLava
+            | crate::pvp::Opt::ViewTime
+            | crate::pvp::Opt::ViewWeather => ModuleCategory::Visual,
+            crate::pvp::Opt::HudArmour
+            | crate::pvp::Opt::HudEffects
+            | crate::pvp::Opt::HudHeld
+            | crate::pvp::Opt::HudPing
+            | crate::pvp::Opt::HudCoords
+            | crate::pvp::Opt::HudServer
+            | crate::pvp::Opt::HudCombo
+            | crate::pvp::Opt::HudFps
+            | crate::pvp::Opt::HudCps
+            | crate::pvp::Opt::HudKeys
+            | crate::pvp::Opt::HudClock
+            | crate::pvp::Opt::HudReach
+            | crate::pvp::Opt::HudSpeed
+            | crate::pvp::Opt::HudBackground
+            | crate::pvp::Opt::HudTextColour
+            | crate::pvp::Opt::HudShadow => ModuleCategory::Hud,
+            _ => ModuleCategory::Player,
+        },
+        ExtraRow::Item(
+            Item::SpyglassPolarLook
+            | Item::Fullbright
+            | Item::DynamicLights
+            | Item::HideBlockParticles,
+        ) => ModuleCategory::Visual,
+        ExtraRow::Item(Item::ChatAnimation) => ModuleCategory::Hud,
+        ExtraRow::Added(_, _) => ModuleCategory::Player,
+        _ => ModuleCategory::Player,
+    }
+}
+
+fn is_module_card(row: &Row<ExtraRow>) -> bool {
+    row.id == ExtraRow::HudEditor
+        || (matches!(row.value, Value::Switch(_) | Value::Module(_))
+            && match row.id {
+                ExtraRow::Item(item) => item.parent().is_none(),
+                ExtraRow::Zoom(_)
+                | ExtraRow::NativeMod(_, _)
+                | ExtraRow::HudEditor
+                | ExtraRow::Added(_, _) => true,
+                _ => false,
+            })
+}
+
 impl Screen for ExtrasScreen {
-    type Page = ();
+    type Page = ModuleCategory;
     type Row = ExtraRow;
     fn title(&self) -> &'static str {
         "king.modules.title"
+    }
+    fn module_menu(&self) -> bool {
+        self.king_modules
     }
     fn note_lines(&self) -> usize {
         NOTE_LINES
@@ -233,7 +358,7 @@ impl Screen for ExtrasScreen {
         }
         shell::stamp_of(&(&s.extras, &s.mods, added, self.in_world, self.king_modules))
     }
-    fn sheets(&self, s: &Settings) -> Vec<Sheet<(), ExtraRow>> {
+    fn sheets(&self, s: &Settings) -> Vec<Sheet<ModuleCategory, ExtraRow>> {
         let mut groups = Vec::new();
         if self.king_modules {
             groups.push(Group {
@@ -249,9 +374,13 @@ impl Screen for ExtrasScreen {
                 ],
             });
         }
+        let mut mod_rows = zoom_rows(s);
+        if self.king_modules {
+            mod_rows.extend(native_mod_rows(s));
+        }
         groups.push(Group {
             name: MODS,
-            rows: zoom_rows(s),
+            rows: mod_rows,
         });
         for row in extras::rows() {
             match row {
@@ -291,7 +420,45 @@ impl Screen for ExtrasScreen {
         // A heading whose rows all come from sections (Third person's own name tag) shows only
         // when a section fills it: the plain executable registers none.
         groups.retain(|g| !g.rows.is_empty());
-        vec![Sheet::new((), lang::get(TITLE), lang::get(ABOUT), groups)]
+        if self.king_modules {
+            let rows: Vec<_> = groups
+                .into_iter()
+                .flat_map(|group| group.rows)
+                .filter(is_module_card)
+                .collect();
+            return [
+                ModuleCategory::All,
+                ModuleCategory::Hud,
+                ModuleCategory::Visual,
+                ModuleCategory::Player,
+            ]
+            .into_iter()
+            .map(|category| {
+                let rows = rows
+                    .iter()
+                    .filter(|row| {
+                        category == ModuleCategory::All || module_category(row) == category
+                    })
+                    .cloned()
+                    .collect();
+                Sheet::new(
+                    category,
+                    category.title(),
+                    lang::get(ABOUT),
+                    vec![Group {
+                        name: "king.modules.title",
+                        rows,
+                    }],
+                )
+            })
+            .collect();
+        }
+        vec![Sheet::new(
+            ModuleCategory::All,
+            lang::get(TITLE),
+            lang::get(ABOUT),
+            groups,
+        )]
     }
     fn press(&mut self, s: &mut Settings, row: ExtraRow, back: bool) -> Vec<Output> {
         match row {
@@ -309,6 +476,10 @@ impl Screen for ExtrasScreen {
                 s.mods.toggle(i);
                 vec![Output::Event(Event::Changed)]
             }
+            ExtraRow::NativeMod(i, _) => {
+                s.mods.toggle(i);
+                vec![Output::Event(Event::Changed)]
+            }
             ExtraRow::ZoomInstall => Vec::new(),
             ExtraRow::Added(page, r) => {
                 act(page, r, if back { Act::PressBack } else { Act::Press })
@@ -321,6 +492,11 @@ impl Screen for ExtrasScreen {
                 vec![Output::Event(Event::ButtonClick), Output::Push(Page::Pvp)]
             }
             ExtraRow::Zoom(i) => vec![
+                Output::Event(Event::ButtonClick),
+                Output::Push(Page::NativeMod(i)),
+                Output::Event(Event::NativeSettings(i)),
+            ],
+            ExtraRow::NativeMod(i, _) => vec![
                 Output::Event(Event::ButtonClick),
                 Output::Push(Page::NativeMod(i)),
                 Output::Event(Event::NativeSettings(i)),
@@ -397,6 +573,102 @@ mod tests {
         );
     }
 
+    #[test]
+    fn king_modules_categories_and_search_filter_reusable_root_modules() {
+        let settings = Settings::default();
+        let mut shell = Shell::<ExtrasScreen>::default();
+        shell.screen.set_context(true, true);
+
+        shell.show(ModuleCategory::Hud);
+        let hud: Vec<_> = shell
+            .listed(&settings, SIZE)
+            .into_iter()
+            .map(|(_, row)| row)
+            .collect();
+        assert!(hud.contains(&ExtraRow::Item(Item::Pvp(crate::pvp::Opt::HudFps))));
+        assert!(!hud.contains(&ExtraRow::Item(Item::Fullbright)));
+
+        shell.show(ModuleCategory::Visual);
+        let visual: Vec<_> = shell
+            .listed(&settings, SIZE)
+            .into_iter()
+            .map(|(_, row)| row)
+            .collect();
+        assert!(visual.contains(&ExtraRow::Item(Item::Fullbright)));
+        assert!(visual.contains(&ExtraRow::Item(Item::Pvp(crate::pvp::Opt::Crosshair))));
+
+        shell.show(ModuleCategory::All);
+        shell.set_search("Mouse Tweaks");
+        let matches: Vec<_> = shell
+            .listed(&settings, SIZE)
+            .into_iter()
+            .map(|(_, row)| row)
+            .collect();
+        assert_eq!(matches, [ExtraRow::Item(Item::MouseTweaks)]);
+    }
+
+    #[test]
+    fn king_module_cards_toggle_and_open_existing_settings_separately() {
+        let mut settings = Settings::default();
+        let mut shell = Shell::<ExtrasScreen>::default();
+        shell.screen.set_context(true, true);
+
+        assert!(!settings.extras.fullbright);
+        let toggle_at = shell.point_at(&settings, SIZE, ExtraRow::Item(Item::Fullbright));
+        assert!(
+            !shell
+                .click(&mut settings, toggle_at, SIZE, false, false, false)
+                .is_empty()
+        );
+        assert!(settings.extras.fullbright);
+
+        let crosshair_before = settings.extras.pvp.crosshair.custom;
+        let gear_at = shell.settings_at(
+            &settings,
+            SIZE,
+            ExtraRow::Item(Item::Pvp(crate::pvp::Opt::Crosshair)),
+        );
+        let outputs = shell.click(&mut settings, gear_at, SIZE, false, false, false);
+        assert!(outputs.contains(&Output::Push(Page::Pvp)));
+        assert_eq!(settings.extras.pvp.crosshair.custom, crosshair_before);
+    }
+
+    #[test]
+    fn king_modules_reuse_native_mod_toggle_and_settings_page() {
+        let mut settings = Settings::default();
+        settings.mods.installed.push(crate::mod_list::Installed {
+            id: "keystrokes".into(),
+            title: "Keystrokes".into(),
+            description: "Shows movement keys.".into(),
+            problem: None,
+            dev: false,
+            native: Some(crate::mod_list::NativePage {
+                mappings: Vec::new(),
+                settings: vec![crate::mod_list::NativeSetting {
+                    key: "cps".into(),
+                    label: "Clicks per second".into(),
+                    tooltip: None,
+                    value: crate::mod_list::NativeSettingValue::Toggle(true),
+                }],
+            }),
+        });
+        let row = ExtraRow::NativeMod(0, ModuleCategory::Hud);
+        let mut shell = Shell::<ExtrasScreen>::default();
+        shell.screen.set_context(true, true);
+        shell.show(ModuleCategory::Hud);
+
+        assert!(settings.mods.is_on(0));
+        let gear_at = shell.settings_at(&settings, SIZE, row);
+        let outputs = shell.click(&mut settings, gear_at, SIZE, false, false, false);
+        assert!(outputs.contains(&Output::Push(Page::NativeMod(0))));
+        assert!(outputs.contains(&Output::Event(Event::NativeSettings(0))));
+        assert!(settings.mods.is_on(0));
+
+        let toggle_at = shell.point_at(&settings, SIZE, row);
+        shell.click(&mut settings, toggle_at, SIZE, false, false, false);
+        assert!(!settings.mods.is_on(0));
+    }
+
     /// Greyed exactly while its own switch is off, so it takes no press then.
     #[test]
     fn a_setting_of_a_switch_that_is_off_is_greyed_and_takes_no_press() {
@@ -444,14 +716,15 @@ mod tests {
                 Output::Bind(Capture::Key(extras::SORT_KEY))
             ]
         );
-        ExtrasScreen.wheel_step(&mut s, row, true);
+        let mut screen = ExtrasScreen::default();
+        screen.wheel_step(&mut s, row, true);
         assert_eq!(s.extras.sort_key, key);
     }
 
     #[test]
     fn the_wheel_flips_a_switch_and_leaves_the_mod_to_scroll() {
         let mut s = Settings::default();
-        let mut screen = ExtrasScreen;
+        let mut screen = ExtrasScreen::default();
         let row = ExtraRow::Item(Item::Sort);
         assert_eq!(
             screen.wheel_step(&mut s, row, true),
@@ -657,7 +930,7 @@ mod tests {
         let value = |s: &Settings, id| rows_of(s).into_iter().find(|r| r.id == id).unwrap().value;
         assert_eq!(value(&s, switch), Value::Switch(true));
         let step = ExtraRow::Added(1, 2);
-        let mut screen = ExtrasScreen;
+        let mut screen = ExtrasScreen::default();
         screen.press(&mut s, step, true);
         assert_eq!(value(&s, step), Value::Choice("-1".into()));
         assert!(screen.wheel_step(&mut s, step, false).is_some());

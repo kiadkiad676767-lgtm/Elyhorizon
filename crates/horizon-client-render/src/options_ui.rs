@@ -6344,14 +6344,10 @@ mod tests {
             vec![Event::ButtonClick, Event::Changed]
         );
         assert_ne!(s.mods.is_on(0), on);
-        let at = ui.extras.point_at(&s, size, ExtraRow::ZoomSettings(0));
+        let at = ui.extras.settings_at(&s, size, ExtraRow::Zoom(0));
         assert_eq!(
             ui.click(&mut s, &atlas, at.0, at.1, size, [960, 960], false, false),
-            vec![
-                Event::ButtonClick,
-                Event::ButtonClick,
-                Event::NativeSettings(0)
-            ]
+            vec![Event::ButtonClick, Event::NativeSettings(0)]
         );
         assert_eq!(ui.page(), Page::NativeMod(0));
     }

@@ -122,7 +122,7 @@ fn module_name_toggles_and_settings_icon_opens_its_settings() {
             .placed(&view)
             .find(|(row, _)| row.id == MODULE)
             .unwrap();
-        module_settings_rect(&view.cols, y)
+        module_settings_rect(&view.cols, y, None)
     };
     let outputs = shell.click(
         &mut settings,

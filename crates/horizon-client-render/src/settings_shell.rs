@@ -38,6 +38,39 @@ pub(crate) struct Columns {
     pub(crate) bottom: f32,
     /// The lines the strip has for a description (`with_note_lines`).
     note_lines: usize,
+    module_menu: Option<ModuleMenuLayout>,
+}
+
+fn draw_king_settings_icon(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4]) {
+    let [x, y, _, _] = rect;
+    for tooth in [
+        [x + 5.0, y, 4.0, 2.0],
+        [x + 5.0, y + 12.0, 4.0, 2.0],
+        [x, y + 5.0, 2.0, 4.0],
+        [x + 12.0, y + 5.0, 2.0, 4.0],
+        [x + 1.0, y + 1.0, 3.0, 2.0],
+        [x + 10.0, y + 1.0, 3.0, 2.0],
+        [x + 1.0, y + 11.0, 3.0, 2.0],
+        [x + 10.0, y + 11.0, 3.0, 2.0],
+        [x + 3.0, y + 3.0, 8.0, 8.0],
+    ] {
+        style::fill(batch, atlas, tooth, KING_GOLD);
+    }
+    style::fill(batch, atlas, [x + 6.0, y + 6.0, 2.0, 2.0], KING_CARD);
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ModuleMenuLayout {
+    panel: [f32; 4],
+    header: [f32; 4],
+    search: [f32; 4],
+    close: [f32; 4],
+    grid: [f32; 4],
+    grid_columns: usize,
+    card_w: f32,
+    card_h: f32,
+    gap: f32,
+    step: f32,
 }
 /// The lines of description a strip has unless its screen asks for more.
 const NOTE_LINES: usize = 2;
@@ -80,6 +113,56 @@ impl Columns {
             top: side_y + 30.0,
             bottom: plate[1] + plate[3] - 6.0,
             note_lines: NOTE_LINES,
+            module_menu: None,
+        }
+    }
+    fn modules(w: f32, h: f32) -> Self {
+        let panel_w = (w - 16.0).clamp(1.0, 800.0);
+        let panel_h = (h - 16.0).max(1.0);
+        let panel = [
+            ((w - panel_w) / 2.0).floor(),
+            ((h - panel_h) / 2.0).floor(),
+            panel_w,
+            panel_h,
+        ];
+        let header_h = 42.0_f32.min(panel_h);
+        let sidebar_w = (panel_w * 0.18).clamp(78.0, 132.0).min(panel_w * 0.35);
+        let grid = [
+            panel[0] + sidebar_w + 12.0,
+            panel[1] + header_h + 12.0,
+            (panel_w - sidebar_w - 24.0).max(1.0),
+            (panel_h - header_h - 22.0).max(1.0),
+        ];
+        let gap = 8.0;
+        let grid_columns = (((grid[2] + gap) / (112.0 + gap)).floor() as usize).clamp(1, 4);
+        let card_w = ((grid[2] - gap * (grid_columns - 1) as f32) / grid_columns as f32).max(1.0);
+        let card_h = if h < 420.0 { 78.0 } else { 94.0 };
+        let search_w = (panel_w * 0.28).min(190.0).min((panel_w - 60.0).max(1.0));
+        let close = [panel[0] + panel_w - 30.0, panel[1] + 9.0, 20.0, 20.0];
+        let search = [close[0] - 8.0 - search_w, panel[1] + 10.0, search_w, 18.0];
+        let layout = ModuleMenuLayout {
+            panel,
+            header: [panel[0], panel[1], panel_w, header_h],
+            search,
+            close,
+            grid,
+            grid_columns,
+            card_w,
+            card_h,
+            gap,
+            step: card_h + gap,
+        };
+        Self {
+            side_x: panel[0] + 10.0,
+            side_y: panel[1] + 10.0,
+            plate: panel,
+            dock: [0.0; 4],
+            list_x: grid[0],
+            list_w: grid[2],
+            top: grid[1],
+            bottom: grid[1] + grid[3],
+            note_lines: 0,
+            module_menu: Some(layout),
         }
     }
     /// The strip grown up over the plate for `wanted` lines of description, as far as the list
@@ -97,6 +180,9 @@ impl Columns {
     }
     /// The search field, under the mark.
     pub(crate) fn search(&self) -> [f32; 4] {
+        if let Some(layout) = self.module_menu {
+            return layout.search;
+        }
         [
             self.side_x,
             self.side_y + 26.0,
@@ -119,6 +205,14 @@ impl Columns {
     /// The `i`th place in the page list, under the search field: a page, or a line naming the
     /// pages under it.
     pub(crate) fn page(&self, i: usize) -> [f32; 4] {
+        if let Some(layout) = self.module_menu {
+            return [
+                layout.panel[0] + 10.0,
+                self.top + 10.0 + i as f32 * 30.0,
+                (layout.grid[0] - layout.panel[0] - 20.0).max(32.0),
+                24.0,
+            ];
+        }
         [
             self.side_x,
             self.side_y + 56.0 + i as f32 * PAGE_STEP,
@@ -128,11 +222,17 @@ impl Columns {
     }
     /// How many places the page list has room for, from its first down to above Undo.
     pub(crate) fn page_room(&self) -> usize {
+        if self.module_menu.is_some() {
+            return ((self.bottom - self.page(0)[1]) / 30.0).floor().max(0.0) as usize;
+        }
         let room = self.button(1)[1] - FOOT_GAP - self.page(0)[1];
         (room / PAGE_STEP).floor().max(0.0) as usize
     }
     /// Done (`0`), and Undo over it (`1`): under the page list, level with the strip.
     pub(crate) fn button(&self, i: usize) -> [f32; 4] {
+        if let Some(layout) = self.module_menu {
+            return if i == 0 { layout.close } else { [0.0; 4] };
+        }
         let foot = self.dock[1] + self.dock[3] - style::BUTTON_H;
         let y = if i == 0 {
             foot
@@ -154,6 +254,19 @@ impl Columns {
     /// A row's whole width at `y`.
     pub(crate) fn row(&self, y: f32) -> [f32; 4] {
         [self.list_x, y, self.list_w, style::ROW]
+    }
+    fn card(&self, slot: usize, y: f32) -> [f32; 4] {
+        let layout = self.module_menu.expect("module menu columns");
+        let column = slot % layout.grid_columns;
+        [
+            layout.grid[0] + column as f32 * (layout.card_w + layout.gap),
+            y,
+            layout.card_w,
+            layout.card_h,
+        ]
+    }
+    fn row_height(&self) -> f32 {
+        self.module_menu.map_or(style::ROW, |layout| layout.card_h)
     }
 }
 
@@ -225,6 +338,28 @@ impl<P: Copy, S: Copy> Lines<P, S> {
     /// The lines and the content's height.
     pub(crate) fn finish(self) -> (Vec<Line<P, S>>, f32) {
         (self.lines, (self.y - style::GROUP_GAP).max(0.0))
+    }
+}
+
+impl<P: Copy> Lines<P, usize> {
+    fn cards(
+        &mut self,
+        page: P,
+        settings: std::ops::Range<usize>,
+        slots: &[usize],
+        layout: ModuleMenuLayout,
+    ) {
+        let start = self.y;
+        for (setting, slot) in settings.zip(slots.iter().copied()) {
+            self.lines.push(Line {
+                y: start + (slot / layout.grid_columns) as f32 * layout.step,
+                page,
+                group: None,
+                setting: Some(setting),
+            });
+        }
+        let rows = slots.len().div_ceil(layout.grid_columns);
+        self.y += rows as f32 * layout.step + style::GROUP_GAP;
     }
 }
 
@@ -587,7 +722,7 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
             }
         }
         if settings {
-            draw_settings_icon(batch, atlas, module_settings_rect(cols, y), active);
+            draw_settings_icon(batch, atlas, module_settings_rect(cols, y, None), active);
         }
         if let Some(tag) = tag {
             let tx = start - 6.0 - atlas.font.width(tag);
@@ -616,7 +751,11 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
 }
 
 /// The settings action beside a module's tick box.
-fn module_settings_rect(cols: &Columns, y: f32) -> [f32; 4] {
+fn module_settings_rect(cols: &Columns, y: f32, slot: Option<usize>) -> [f32; 4] {
+    if let Some(slot) = slot {
+        let [x, y, w, _] = cols.card(slot, y);
+        return [x + w - 20.0, y + 5.0, 14.0, 14.0];
+    }
     let (x, w) = cols.track();
     [x + w - 34.0, y + 2.0, 16.0, 16.0]
 }
@@ -1049,7 +1188,7 @@ pub(crate) fn reach<T>(
     cols: &Columns,
     near: bool,
 ) -> std::ops::Range<usize> {
-    let in_view = |y: f32| y + style::ROW > cols.top && y < cols.bottom;
+    let in_view = |y: f32| y + cols.row_height() > cols.top && y < cols.bottom;
     match rows.iter().position(|r| in_view(r.1)) {
         Some(first) if near => {
             let last = rows.iter().rposition(|r| in_view(r.1)).unwrap_or(first);
@@ -1101,7 +1240,7 @@ pub(crate) fn arrow_step<T: Copy>(
         None => {
             let mut rows = controls.iter().enumerate().filter(|(_, (t, _))| is_row(*t));
             let pick = if key == K::ArrowUp {
-                rows.rfind(|(_, (_, [_, y, ..]))| *y + style::ROW <= cols.bottom)
+                rows.rfind(|(_, (_, [_, y, ..]))| *y + cols.row_height() <= cols.bottom)
             } else {
                 rows.find(|(_, (_, [_, y, ..]))| *y >= cols.top)
             };
@@ -1262,6 +1401,13 @@ const RESET_W: f32 = 36.0;
 const RESET_GAP: f32 = 4.0;
 /// The reset button's inset from the list's right edge.
 const RESET_INSET: f32 = 2.0;
+const KING_GOLD: u32 = 0xD7AE49;
+const KING_PANEL: u32 = 0x0B0B0D;
+const KING_HEADER: u32 = 0x121214;
+const KING_CARD: u32 = 0x171719;
+const KING_CARD_EDGE: u32 = 0x303034;
+const KING_OFF: u32 = 0x29292D;
+const KING_ON_TEXT: u32 = 0x111111;
 
 /// A row as a screen describes it, built afresh from the settings each time it is read.
 #[derive(Clone, Debug)]
@@ -1425,6 +1571,10 @@ pub(crate) trait Screen {
     type Row: Copy + PartialEq;
     /// The language key of the name under the mark.
     fn title(&self) -> &'static str;
+    /// Whether this screen uses the King Client module-card layout.
+    fn module_menu(&self) -> bool {
+        false
+    }
     /// The lines of description the strip should hold.
     fn note_lines(&self) -> usize {
         NOTE_LINES
@@ -1655,6 +1805,8 @@ struct View<P, R> {
     /// Every page.
     pages: Vec<PageOf<P>>,
     rows: Vec<Row<R>>,
+    /// A category-local card slot for each row on the module menu.
+    module_slots: Vec<usize>,
     /// The list; a line's setting is an index into `rows`.
     lines: Vec<Line<P, usize>>,
     content: f32,
@@ -1865,15 +2017,21 @@ impl<S: Screen> Shell<S> {
     /// description has the search in it, under their pages' names. The row being changed stays
     /// whatever it reads now.
     fn build(&self, s: &Settings, (w, h): (f32, f32)) -> View<S::Page, S::Row> {
-        let cols = Columns::of(w, h).with_note_lines(self.screen.note_lines());
+        let cols = if self.screen.module_menu() {
+            Columns::modules(w, h)
+        } else {
+            Columns::of(w, h).with_note_lines(self.screen.note_lines())
+        };
         let query = self.query();
         let sheets = self.screen.sheets(s);
         let open = self
             .page
             .filter(|&page| sheets.iter().any(|sheet| sheet.id == page));
         let open = open.or(sheets.first().map(|sheet| sheet.id));
+        let module_search_page = self.page.or_else(|| sheets.first().map(|sheet| sheet.id));
         let mut pages = Vec::new();
         let mut rows = Vec::new();
+        let mut module_slots = Vec::new();
         let mut lines = Lines::new();
         for sheet in sheets {
             pages.push(PageOf {
@@ -1884,7 +2042,46 @@ impl<S: Screen> Shell<S> {
                 listed: sheet.listed,
                 heading: sheet.heading,
             });
+            if self.screen.module_menu()
+                && !query.is_empty()
+                && Some(sheet.id) != module_search_page
+            {
+                continue;
+            }
             if query.is_empty() && open != Some(sheet.id) {
+                continue;
+            }
+            if self.screen.module_menu() {
+                let category_rows: Vec<_> = sheet
+                    .groups
+                    .into_iter()
+                    .flat_map(|group| group.rows)
+                    .filter(|row| {
+                        query.is_empty()
+                            || self.focus == Some(Target::Row(row.id))
+                            || self.dragging == Some(row.id)
+                            || row.name.to_lowercase().contains(&query)
+                            || row.about.to_lowercase().contains(&query)
+                    })
+                    .collect();
+                if category_rows.is_empty() {
+                    continue;
+                }
+                if !query.is_empty() && !lines.lines.is_empty() {
+                    lines.page(sheet.id);
+                }
+                let card_start = rows.len();
+                let slots: Vec<_> = (0..category_rows.len()).collect();
+                for (slot, row) in category_rows.into_iter().enumerate() {
+                    rows.push(row);
+                    module_slots.push(slot);
+                }
+                lines.cards(
+                    sheet.id,
+                    card_start..rows.len(),
+                    &slots,
+                    cols.module_menu.expect("module menu columns"),
+                );
                 continue;
             }
             let mut titled = query.is_empty();
@@ -1899,6 +2096,7 @@ impl<S: Screen> Shell<S> {
                     {
                         indices.push(rows.len());
                         rows.push(row);
+                        module_slots.push(0);
                     }
                 }
                 if indices.is_empty() {
@@ -1915,13 +2113,16 @@ impl<S: Screen> Shell<S> {
             cols,
             pages,
             rows,
+            module_slots,
             lines,
             content,
         }
     }
     /// Whether the page list's `page` has anything to show.
     fn has(&self, page: S::Page, view: &View<S::Page, S::Row>) -> bool {
-        self.query().is_empty() || view.lines.iter().any(|l| l.page == page)
+        self.screen.module_menu()
+            || self.query().is_empty()
+            || view.lines.iter().any(|l| l.page == page)
     }
     /// Whether the screen has a page list: two pages or more in it.
     fn has_list(view: &View<S::Page, S::Row>) -> bool {
@@ -1931,7 +2132,11 @@ impl<S: Screen> Shell<S> {
     /// one its link was followed from.
     fn lit(&self, view: &View<S::Page, S::Row>) -> Option<S::Page> {
         let listed = |page| view.pages.iter().any(|p| p.id == page && p.listed);
-        let current = self.current(view)?;
+        let current = if self.screen.module_menu() {
+            self.page.or_else(|| view.pages.first().map(|page| page.id))
+        } else {
+            self.current(view)
+        }?;
         if listed(current) {
             return Some(current);
         }
@@ -2115,10 +2320,22 @@ impl<S: Screen> Shell<S> {
             return None;
         }
         let mut placed = self.placed(view);
-        placed.find(|&(_, ry)| {
-            let [rx, ry, rw, rh] = cols.row(ry);
+        placed.find(|&(row, ry)| {
+            let [rx, ry, rw, rh] = self.row_rect_in(view, row, ry);
             ui::hovered((x, y), rx, ry, rw, rh)
         })
+    }
+    fn row_rect_in(&self, view: &View<S::Page, S::Row>, row: &Row<S::Row>, y: f32) -> [f32; 4] {
+        if view.cols.module_menu.is_some() {
+            let index = view
+                .rows
+                .iter()
+                .position(|candidate| candidate.id == row.id)
+                .expect("placed module row");
+            view.cols.card(view.module_slots[index], y)
+        } else {
+            row_rect(row, &view.cols, y)
+        }
     }
     /// Press `row`, or (`stepped`) Left or Right on it: `track` is where on its slider's track
     /// (`None` from the keyboard, or off it).
@@ -2186,7 +2403,7 @@ impl<S: Screen> Shell<S> {
             if !live {
                 continue;
             }
-            out.push((Target::Row(row.id), row_rect(row, cols, y)));
+            out.push((Target::Row(row.id), self.row_rect_in(view, row, y)));
             // A binding's reset, right of it, only while it would do something.
             if row.binding().is_some_and(|b| b.reset == Reset::Changed) {
                 out.push((Target::Reset(row.id), reset_rect(cols, y)));
@@ -2207,9 +2424,12 @@ impl<S: Screen> Shell<S> {
         let cols = &view.cols;
         let mut placed = self.placed(view);
         let first = placed.find(|&(row, y)| {
-            row.live && row.value != Value::Note && y >= cols.top && y + style::ROW <= cols.bottom
+            row.live
+                && row.value != Value::Note
+                && y >= cols.top
+                && y + cols.row_height() <= cols.bottom
         });
-        first.map(|(row, y)| (Target::Row(row.id), cols.row(y)))
+        first.map(|(row, y)| (Target::Row(row.id), self.row_rect_in(view, row, y)))
     }
     /// Focus `target`, scrolling its row into the list's view.
     fn focus_on(
@@ -2341,10 +2561,315 @@ impl<S: Screen> Shell<S> {
             tag: row.tag.as_deref(),
         };
         self::row(batch, atlas, cols, y, &view);
+        if matches!(row.value, Value::Module(_)) {
+            let rect = module_settings_rect(cols, y, None);
+            let label = lang::get("horizon.mods.settings");
+            let hover =
+                pointer.is_some_and(|at| ui::hovered(at, rect[0], rect[1], rect[2], rect[3]));
+            crate::widgets::record(&label, rect, row.live);
+            crate::widgets::narratable(|| {
+                crate::widgets::Narratable::button(label, rect, row.live).hovered(hover)
+            });
+            crate::widgets::target_as(rect, crate::widgets::Kind::Button);
+            crate::widgets::widget_cursor(hover, row.live);
+        }
         if row.live && matches!(row.value, Value::Choice(_)) {
             crate::widgets::steps_value(cols.row(y));
         }
         crate::widgets::last_narratable(|n| n.hint = Some(hint.clone()));
+    }
+    fn draw_module_header(
+        &mut self,
+        batch: &mut HudBatch,
+        atlas: &HudAtlas,
+        cols: &Columns,
+        view: &View<S::Page, S::Row>,
+        cursor: (f32, f32),
+    ) {
+        let layout = cols.module_menu.expect("module menu columns");
+        let [x, y, _, _] = layout.header;
+        style::fill(batch, atlas, [x + 12.0, y + 11.0, 14.0, 14.0], KING_GOLD);
+        style::fill(batch, atlas, [x + 16.0, y + 7.0, 6.0, 22.0], KING_PANEL);
+        style::fill(batch, atlas, [x + 12.0, y + 15.0, 14.0, 6.0], KING_PANEL);
+        let brand = lang::get("king.client.name");
+        let brand_text = Text::literal(brand.clone()).with_color(KING_GOLD);
+        batch.text_styled(atlas, &brand_text, x + 34.0, y + 8.0, KING_GOLD, true);
+        let title_x = x + 34.0 + atlas.font.width(&brand) + 10.0;
+        batch.text_styled(
+            atlas,
+            &Text::literal(lang::get(self.screen.title())),
+            title_x,
+            y + 8.0,
+            style::WHITE,
+            true,
+        );
+        style::fill(
+            batch,
+            atlas,
+            [x, y + layout.header[3] - 1.0, layout.header[2], 1.0],
+            KING_GOLD,
+        );
+        self.search.message = lang::get_or("king.modules.search", "Search modules");
+        search_field(
+            &mut self.search,
+            batch,
+            atlas,
+            cols,
+            cursor,
+            self.focus == Some(Target::Search),
+        );
+
+        let rect = layout.close;
+        let hover = ui::hovered(cursor, rect[0], rect[1], rect[2], rect[3]);
+        let focused = self.shows_focus(Target::Done);
+        style::fill(
+            batch,
+            atlas,
+            rect,
+            if hover { KING_CARD_EDGE } else { KING_CARD },
+        );
+        style::ring(
+            batch,
+            atlas,
+            rect,
+            if focused {
+                style::WHITE
+            } else {
+                KING_CARD_EDGE
+            },
+        );
+        ui::centered_text(
+            batch,
+            atlas,
+            &Text::literal("X"),
+            rect[0],
+            rect[1] + 6.0,
+            rect[2],
+            style::WHITE,
+        );
+        let close_label = lang::get_or("king.modules.close", "Close");
+        crate::widgets::record(&close_label, rect, true);
+        crate::widgets::narratable(|| {
+            crate::widgets::Narratable::button(close_label.clone(), rect, true)
+                .hovered(hover)
+                .focused(focused)
+        });
+        crate::widgets::target_as(rect, crate::widgets::Kind::Button);
+        crate::widgets::widget_cursor(hover, true);
+        crate::widgets::declare_action(crate::widgets::Action::Done, rect, true);
+        let pages = self.page_list(view, Some(atlas));
+        self.draw_module_categories(batch, atlas, view, &pages, cursor);
+        self.drawn = Some(pages);
+    }
+    fn draw_module_categories(
+        &self,
+        batch: &mut HudBatch,
+        atlas: &HudAtlas,
+        view: &View<S::Page, S::Row>,
+        pages: &PageList<S::Page>,
+        cursor: (f32, f32),
+    ) {
+        for &(page, rect, part) in &pages.places {
+            let Some(category) = view.pages.iter().find(|entry| entry.id == page) else {
+                continue;
+            };
+            let name = match part {
+                Part::Prev => lang::get(PREVIOUS_PAGE),
+                Part::Next => lang::get(NEXT_PAGE),
+                Part::Tab | Part::Shown => category.name.clone(),
+            };
+            let active = pages.lit == Some(page);
+            let hover = ui::hovered(cursor, rect[0], rect[1], rect[2], rect[3]);
+            let focused = self.shows_focus(Target::Page(page));
+            let has = self.has(page, view);
+            let fill = if active {
+                KING_GOLD
+            } else if hover && has {
+                KING_CARD_EDGE
+            } else {
+                KING_CARD
+            };
+            style::fill(batch, atlas, rect, fill);
+            if focused {
+                style::ring(batch, atlas, rect, style::WHITE);
+            }
+            let color = if active { KING_ON_TEXT } else { style::WHITE };
+            let label = Text::literal(style::fit(atlas, &name, rect[2] - 14.0));
+            batch.text_styled(
+                atlas,
+                &label,
+                rect[0] + 10.0,
+                rect[1] + ((rect[3] - 8.0) / 2.0).floor(),
+                color,
+                true,
+            );
+            crate::widgets::record(&name, rect, has);
+            crate::widgets::narratable(|| {
+                crate::widgets::Narratable::button(name.clone(), rect, has)
+                    .hovered(hover)
+                    .focused(focused)
+            });
+            crate::widgets::target_as(rect, crate::widgets::Kind::Tab(active));
+            crate::widgets::widget_cursor(hover, has);
+        }
+    }
+    fn draw_module_card(
+        &self,
+        batch: &mut HudBatch,
+        atlas: &HudAtlas,
+        cols: &Columns,
+        row: &Row<S::Row>,
+        slot: usize,
+        y: f32,
+        cursor: (f32, f32),
+    ) {
+        let rect = cols.card(slot, y);
+        let [x, y, w, h] = rect;
+        let hover = ui::hovered(cursor, x, y, w, h);
+        let focused = self.shows_focus(Target::Row(row.id));
+        let action = matches!(row.value, Value::Press);
+        let on = match row.value {
+            Value::Switch(on) | Value::Module(on) => on,
+            _ => false,
+        };
+        let enabled = row.live;
+        let base = if hover || focused {
+            KING_CARD_EDGE
+        } else {
+            KING_CARD
+        };
+        style::fill(batch, atlas, rect, base);
+        style::ring(
+            batch,
+            atlas,
+            rect,
+            if focused {
+                style::WHITE
+            } else {
+                KING_CARD_EDGE
+            },
+        );
+        let has_settings = matches!(row.value, Value::Module(_));
+        let name_w = w - if has_settings { 32.0 } else { 16.0 };
+        let name = Text::literal(style::fit(atlas, &row.name, name_w));
+        batch.text_styled(atlas, &name, x + 8.0, y + 9.0, style::WHITE, true);
+        if has_settings {
+            draw_king_settings_icon(batch, atlas, module_settings_rect(cols, y, Some(slot)));
+        }
+        if !row.about.is_empty() {
+            let about = style::fit(atlas, &row.about, w - 16.0);
+            batch.text_styled(
+                atlas,
+                &Text::literal(about),
+                x + 8.0,
+                y + 25.0,
+                style::GREY,
+                true,
+            );
+        }
+        let status = [x + 1.0, y + h - 22.0, w - 2.0, 21.0];
+        style::fill(
+            batch,
+            atlas,
+            status,
+            if on || action { KING_GOLD } else { KING_OFF },
+        );
+        let (status_key, status_fallback) = if action {
+            ("king.modules.open", "Open")
+        } else if on {
+            ("king.modules.enabled", "Enabled")
+        } else {
+            ("king.modules.disabled", "Disabled")
+        };
+        ui::centered_text(
+            batch,
+            atlas,
+            &Text::literal(lang::get_or(status_key, status_fallback)),
+            status[0],
+            status[1] + 7.0,
+            status[2],
+            if on || action {
+                KING_ON_TEXT
+            } else {
+                style::WHITE
+            },
+        );
+        crate::widgets::record(&row.name, rect, enabled);
+        crate::widgets::narratable(|| {
+            crate::widgets::Narratable::button(row.name.clone(), rect, enabled)
+                .hovered(hover)
+                .focused(focused)
+        });
+        crate::widgets::last_narratable(|n| n.hint = Some(row.about.clone()));
+        crate::widgets::target(rect);
+        crate::widgets::widget_cursor(hover, enabled);
+        if has_settings {
+            let settings_rect = module_settings_rect(cols, y, Some(slot));
+            let settings_hover = ui::hovered(
+                cursor,
+                settings_rect[0],
+                settings_rect[1],
+                settings_rect[2],
+                settings_rect[3],
+            );
+            let settings_label = lang::get("horizon.mods.settings");
+            crate::widgets::record(&settings_label, settings_rect, enabled);
+            crate::widgets::narratable(|| {
+                crate::widgets::Narratable::button(settings_label, settings_rect, enabled)
+                    .hovered(settings_hover)
+            });
+            crate::widgets::target_as(settings_rect, crate::widgets::Kind::Button);
+            crate::widgets::widget_cursor(settings_hover, enabled);
+        }
+    }
+    fn draw_module_contents(
+        &mut self,
+        batch: &mut HudBatch,
+        atlas: &HudAtlas,
+        cursor: (f32, f32),
+        view: Rc<View<S::Page, S::Row>>,
+    ) {
+        let cols = view.cols;
+        self.draw_module_header(batch, atlas, &cols, &view, cursor);
+        let mark = crate::widgets::targets_mark();
+        let start = batch.vertices.len();
+        for line in &view.lines {
+            let y = cols.top + line.y - self.scroll.amount;
+            if let Some(index) = line.setting {
+                let row = &view.rows[index];
+                let slot = view.module_slots[index];
+                let rect = cols.card(slot, y);
+                if rect[1] + rect[3] <= cols.top || rect[1] >= cols.bottom {
+                    continue;
+                }
+                self.draw_module_card(batch, atlas, &cols, row, slot, y, cursor);
+            } else if !line.group.is_some() {
+                let category = view.pages.iter().find(|page| page.id == line.page);
+                if let Some(category) = category {
+                    let title = Text::literal(category.name.clone());
+                    batch.text_styled(atlas, &title, cols.list_x + 2.0, y + 3.0, KING_GOLD, true);
+                }
+            }
+        }
+        if view.lines.is_empty() {
+            batch.text_styled(
+                atlas,
+                &Text::literal(lang::get("No settings match.")),
+                cols.list_x + 2.0,
+                cols.top + 4.0,
+                style::muted(),
+                true,
+            );
+        }
+        batch.clip_since(
+            start,
+            cols.list_x,
+            cols.top,
+            cols.list_x + cols.list_w,
+            cols.bottom,
+        );
+        crate::widgets::clip_targets(mark, cols.top, cols.bottom);
+        scroller(batch, atlas, &cols, view.content, self.scroll.amount);
     }
     /// The strip under the plate: the hovered or focused row's name and what it does; with none,
     /// what the open page holds.
@@ -2453,8 +2978,14 @@ impl<S: Screen + Default> Hosted for Shell<S> {
         }
         let cols = view.cols;
         backdrop(batch, atlas, in_world);
-        style::sheet(batch, atlas, cols.plate);
-        style::sheet(batch, atlas, cols.dock);
+        if let Some(layout) = cols.module_menu {
+            style::fill(batch, atlas, layout.panel, KING_PANEL);
+            style::fill(batch, atlas, layout.header, KING_HEADER);
+            style::ring(batch, atlas, layout.panel, KING_GOLD);
+        } else {
+            style::sheet(batch, atlas, cols.plate);
+            style::sheet(batch, atlas, cols.dock);
+        }
         self.frame_draw = Some(view);
     }
     fn draw_contents(&mut self, batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32)) {
@@ -2463,6 +2994,10 @@ impl<S: Screen + Default> Hosted for Shell<S> {
             .take()
             .expect("shell background before contents");
         let cols = view.cols;
+        if cols.module_menu.is_some() {
+            self.draw_module_contents(batch, atlas, cursor, view);
+            return;
+        }
         let current = self.current(&view);
         self::mark(batch, atlas, &cols, &lang::get(self.screen.title()));
         let pages = self.page_list(&view, Some(atlas));
@@ -2628,7 +3163,13 @@ impl<S: Screen + Default> Hosted for Shell<S> {
             return Vec::new();
         };
         self.focus = Some(Target::Row(row.id));
-        if matches!(row.value, Value::Module(_)) && at(module_settings_rect(&cols, row_y)) {
+        let slot = view.cols.module_menu.and_then(|_| {
+            view.rows
+                .iter()
+                .position(|candidate| candidate.id == row.id)
+                .map(|index| view.module_slots[index])
+        });
+        if matches!(row.value, Value::Module(_)) && at(module_settings_rect(&cols, row_y, slot)) {
             let outputs = self.screen.configure(s, row.id);
             self.did(&outputs);
             return outputs;
@@ -2659,12 +3200,13 @@ impl<S: Screen + Default> Hosted for Shell<S> {
         let view = self.view(s, size);
         let cols = &view.cols;
         let middle = (x + w / 2.0, y + h / 2.0);
-        let (_, row_y) = self.placed(&view).find(|&(_, ry)| {
-            let [rx, ry, rw, rh] = cols.row(ry);
+        let (row, row_y) = self.placed(&view).find(|&(row, ry)| {
+            let [rx, ry, rw, rh] = self.row_rect_in(&view, row, ry);
             ui::hovered(middle, rx, ry, rw, rh)
         })?;
         let before = self.scroll.amount;
-        scroll_into_view(&mut self.scroll, cols.row(row_y), cols, view.content);
+        let rect = self.row_rect_in(&view, row, row_y);
+        scroll_into_view(&mut self.scroll, rect, cols, view.content);
         let moved = before - self.scroll.amount;
         (moved != 0.0).then(|| {
             self.picked = None;
@@ -2866,12 +3408,45 @@ impl<S: Screen> Shell<S> {
             let mut placed = shell.placed(view);
             placed.find(|(r, _)| r.id == row).map(|(_, y)| y).unwrap()
         };
-        let rect = view.cols.row(place(self, &view));
+        let row_y = place(self, &view);
+        let row_ref = view.rows.iter().find(|r| r.id == row).unwrap();
+        let rect = self.row_rect_in(&view, row_ref, row_y);
         scroll_into_view(&mut self.scroll, rect, &view.cols, view.content);
-        (
-            view.cols.list_x + 4.0,
-            place(self, &view) + style::ROW / 2.0,
-        )
+        let mut placed = self.placed(&view);
+        let row_y = placed
+            .find(|(candidate, _)| candidate.id == row)
+            .map(|(_, y)| y)
+            .unwrap();
+        let rect = self.row_rect_in(&view, row_ref, row_y);
+        (rect[0] + 4.0, rect[1] + rect[3] / 2.0)
+    }
+    pub(crate) fn settings_at(
+        &mut self,
+        s: &Settings,
+        size: (f32, f32),
+        row: S::Row,
+    ) -> (f32, f32) {
+        let view = self.view(s, size);
+        let mut placed = self.placed(&view);
+        let row_y = placed
+            .find(|(candidate, _)| candidate.id == row)
+            .map(|(_, y)| y)
+            .unwrap();
+        let slot = view.cols.module_menu.and_then(|_| {
+            view.rows
+                .iter()
+                .position(|candidate| candidate.id == row)
+                .map(|index| view.module_slots[index])
+        });
+        let rect = module_settings_rect(&view.cols, row_y, slot);
+        scroll_into_view(&mut self.scroll, rect, &view.cols, view.content);
+        let mut placed = self.placed(&view);
+        let row_y = placed
+            .find(|(candidate, _)| candidate.id == row)
+            .map(|(_, y)| y)
+            .unwrap();
+        let rect = module_settings_rect(&view.cols, row_y, slot);
+        (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0)
     }
     pub(crate) fn scroll_amount(&self) -> f32 {
         self.scroll.amount
@@ -2933,7 +3508,7 @@ impl<S: Screen> Shell<S> {
         let view = self.view(s, size);
         let cols = view.cols;
         let mut placed = self.placed(&view);
-        placed.any(|(r, y)| r.id == row && y >= cols.top && y + style::ROW <= cols.bottom)
+        placed.any(|(r, y)| r.id == row && y >= cols.top && y + cols.row_height() <= cols.bottom)
     }
     /// Whether Tab reaches `row` now.
     pub(crate) fn tab_reaches(&mut self, s: &Settings, size: (f32, f32), row: S::Row) -> bool {
@@ -2956,8 +3531,19 @@ impl<S: Screen> Shell<S> {
     /// The captions of the rows the list has now, as the widget tree reads them.
     pub(crate) fn row_labels(&mut self, s: &Settings) -> Vec<String> {
         let view = self.view(s, (854.0, 480.0));
-        let rows = view.rows.iter();
-        rows.map(|r| r.label(r.value_text().as_deref())).collect()
+        let mut labels: Vec<_> = view
+            .rows
+            .iter()
+            .map(|row| row.label(row.value_text().as_deref()))
+            .collect();
+        if view
+            .rows
+            .iter()
+            .any(|row| matches!(row.value, Value::Module(_)))
+        {
+            labels.push(lang::get("horizon.mods.settings"));
+        }
+        labels
     }
     /// The page list as last drawn: each place to pick a page.
     pub(crate) fn page_places(&self) -> Vec<(S::Page, [f32; 4], Part)> {
