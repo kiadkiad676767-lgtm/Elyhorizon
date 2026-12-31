@@ -30,6 +30,8 @@ export interface Settings {
   gameHeight: number | null;
   /** base64 PNG from settings theme art, or null */
   themeArtFile: string | null;
+  /** Discord Rich Presence application ID (empty = disabled). Overrides KINGCLIENT_DISCORD_APP_ID. */
+  discordAppId: string;
 }
 
 export interface AccountInfo {

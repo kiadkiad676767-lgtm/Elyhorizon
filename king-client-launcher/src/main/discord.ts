@@ -6,7 +6,6 @@ import { buildDiscordActivity } from './discordActivity';
 import { discordApplicationId } from './discordConfig';
 import { getSettings } from './store';
 
-const APP_ID = discordApplicationId();
 const IMAGE_KEY = process.env.KINGCLIENT_DISCORD_IMAGE_KEY ?? 'kingclient';
 const RETRY_MS = 15_000;
 const CONNECT_TIMEOUT_MS = 1_000;
@@ -23,6 +22,13 @@ let gameStartedAt = 0;
 let warnedUnavailable = false;
 let warnedMissingAppId = false;
 let log: (message: string) => void = () => {};
+
+function appId(): string | null {
+  const settings = getSettings();
+  const fromSettings = settings.discordAppId?.trim();
+  if (fromSettings?.length ?? false) return fromSettings;
+  return discordApplicationId();
+}
 
 function socketPaths(): string[] {
   if (process.platform === 'win32') {
@@ -121,7 +127,7 @@ function attach(target: Socket): void {
     ready = false;
     if (launcherRunning || gameRunning) scheduleRetry();
   });
-  writeFrame(target, 0, { v: 1, client_id: APP_ID });
+  writeFrame(target, 0, { v: 1, client_id: appId() });
 }
 
 function connectSocket(path: string): Promise<Socket | null> {
@@ -154,9 +160,9 @@ function scheduleRetry(): void {
 
 async function connect(): Promise<void> {
   if ((!launcherRunning && !gameRunning) || connecting || socket) return;
-  if (!APP_ID) {
+  if (!appId()) {
     if (!warnedMissingAppId) {
-      log('Discord Rich Presence is disabled until KINGCLIENT_DISCORD_APP_ID is set to a King Client Discord application.');
+      log('Discord Rich Presence is disabled until KINGCLIENT_DISCORD_APP_ID is set or discordAppId is configured in launcher settings.');
       warnedMissingAppId = true;
     }
     return;
