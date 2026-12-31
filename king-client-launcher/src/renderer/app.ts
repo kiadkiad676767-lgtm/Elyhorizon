@@ -584,14 +584,67 @@ function renderAccounts(): void {
   );
   $('offline-form').hidden = !accounts.offlineAllowed;
   renderSkinActions();
+  if (current) void updateSelectedAccountFace(current.uuid);
+}
+
+const accountFaces = new Map<string, string>();
+let accountFaceRequest = 0;
+
+async function updateSelectedAccountFace(uuid: string): Promise<void> {
+  const request = ++accountFaceRequest;
+  const apply = (src: string) => {
+    if (request !== accountFaceRequest || currentAccount()?.uuid !== uuid) return;
+    $<HTMLImageElement>('account-avatar').src = src;
+    document.querySelector<HTMLImageElement>('.account-row.selected .avatar')?.setAttribute('src', src);
+  };
+  const cached = accountFaces.get(uuid);
+  if (cached) {
+    apply(cached);
+    return;
+  }
+  try {
+    const info = currentAccount()?.type === 'offline' ? await ez.skin() : cosmetics?.skin ?? await ez.skin();
+    if (request !== accountFaceRequest || currentAccount()?.uuid !== uuid || !info.dataUrl) return;
+    const image = new Image();
+    image.src = info.dataUrl;
+    await image.decode();
+    if (image.naturalWidth < 16 || image.naturalHeight < 16) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    context.imageSmoothingEnabled = false;
+    context.drawImage(image, 8, 8, 8, 8, 0, 0, 64, 64);
+    if (image.naturalWidth >= 48) context.drawImage(image, 40, 8, 8, 8, 0, 0, 64, 64);
+    const face = canvas.toDataURL('image/png');
+    accountFaces.set(uuid, face);
+    apply(face);
+  } catch (err) {
+    if (request === accountFaceRequest) showError($('account-error'), err);
+  }
+}
+
+function setAccountMode(mode: 'login' | 'create'): void {
+  const login = mode === 'login';
+  $('account-login-panel').hidden = !login;
+  $('account-create-panel').hidden = login;
+  $('account-mode-login').classList.toggle('active', login);
+  $('account-mode-create').classList.toggle('active', !login);
+  $('account-mode-login').setAttribute('aria-selected', String(login));
+  $('account-mode-create').setAttribute('aria-selected', String(!login));
 }
 
 function openAccountModal(): void {
   pendingOfflineId = null;
   $('offline-login-form').hidden = true;
+  setAccountMode('login');
   showError($('account-error'), null);
   $('account-modal').hidden = false;
 }
+
+$('account-mode-login').addEventListener('click', () => setAccountMode('login'));
+$('account-mode-create').addEventListener('click', () => setAccountMode('create'));
 
 $('account-chip').addEventListener('click', openAccountModal);
 $('account-close').addEventListener('click', () => ($('account-modal').hidden = true));
@@ -654,9 +707,17 @@ $('skin-change').addEventListener('click', async () => {
   try {
     const dataUrl = await ez.pickSkinImage();
     if (!dataUrl) return;
-    cosmetics = await ez.uploadSkin(dataUrl.replace(/^data:image\/png;base64,/, ''));
+    const png = dataUrl.replace(/^data:image\/png;base64,/, '');
+    if (currentAccount()?.type === 'offline') {
+      const skin = await ez.saveOfflineSkin(png);
+      if (cosmetics) cosmetics = { ...cosmetics, skin };
+    } else {
+      cosmetics = await ez.uploadSkin(png);
+    }
     skinVersion++;
+    if (currentAccount()) accountFaces.delete(currentAccount()!.uuid);
     renderCosmetics();
+    renderAccounts();
     await syncPreview(preview);
     await syncPreview(homePreview);
     toast(t('cosmetics.skinSet'));
@@ -669,7 +730,9 @@ $('skin-reset').addEventListener('click', async () => {
     cosmetics = await ez.deleteSkin();
     if (currentAccount()?.type === 'offline') await ez.clearOfflineSkin();
     skinVersion++;
+    if (currentAccount()) accountFaces.delete(currentAccount()!.uuid);
     renderCosmetics();
+    renderAccounts();
     await syncPreview(preview);
     await syncPreview(homePreview);
     toast(t('cosmetics.skinReset'));
@@ -1045,7 +1108,10 @@ async function syncPreview(target: PlayerPreview | null): Promise<void> {
   if (!target) return;
   const version = skinVersion;
   if (appliedSkin.get(target) !== version) {
-    const skin = cosmetics?.skin ?? await ez.skin().catch(() => ({ dataUrl: null, slim: false }));
+    const skin =
+      currentAccount()?.type === 'offline'
+        ? await ez.skin().catch(() => ({ dataUrl: null, slim: false }))
+        : cosmetics?.skin ?? await ez.skin().catch(() => ({ dataUrl: null, slim: false }));
     if (version === skinVersion) {
       appliedSkin.set(target, version);
       await target.setSkin(skin);
@@ -1371,6 +1437,11 @@ $('cosmetic-search').addEventListener('input', () => renderCosmetics());
 async function refreshCosmetics(): Promise<void> {
   cosmetics = await ez.cosmetics();
   renderCosmetics();
+  const account = currentAccount();
+  if (account) {
+    accountFaces.delete(account.uuid);
+    void updateSelectedAccountFace(account.uuid);
+  }
   void syncPreview(homePreview);
   if (preview) void syncPreview(preview);
 }
@@ -1451,17 +1522,14 @@ async function initSettings(): Promise<void> {
   width.addEventListener('change', saveSize);
   height.addEventListener('change', saveSize);
 
-  const api = $<HTMLInputElement>('api-url');
-  api.value = settings.apiUrl;
-  api.placeholder = (await withStartupTimeout(ez.appInfo())).defaultApiUrl || 'https://api.<name>.workers.dev';
-  api.addEventListener('change', async () => {
-    settings = await ez.saveSettings({ apiUrl: api.value.trim() });
-    thumbnails.clear();
-    models.clear();
-    void refreshCosmetics();
-  });
-
   $('open-data').addEventListener('click', () => ez.openFolder('data'));
+  $('discord-invite').addEventListener('click', async () => {
+    try {
+      await ez.openDiscord();
+    } catch (err) {
+        showError($('play-error'), err);
+    }
+  });
 }
 
 // ---------- Updates from the King Client repository ----------

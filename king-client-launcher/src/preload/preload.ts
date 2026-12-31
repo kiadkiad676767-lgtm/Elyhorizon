@@ -19,6 +19,7 @@ const api: EzApi = {
   skin: () => invoke('skin'),
   pickOfflineSkin: () => invoke('skin:pick'),
   clearOfflineSkin: () => invoke('skin:clear'),
+  saveOfflineSkin: (png) => invoke('skin:save-offline', png),
   pickSkinImage: () => invoke('skin:pick-image'),
 
   play: (version, server) => invoke('play', version, server),
@@ -48,6 +49,7 @@ const api: EzApi = {
   updateState: () => invoke('updater:state'),
   checkForUpdates: () => invoke('updater:check'),
   installUpdate: () => invoke('updater:install'),
+  openDiscord: () => invoke('discord:invite'),
 
   saveThemeArt: (file: File) => invoke('theme-art', file),
 

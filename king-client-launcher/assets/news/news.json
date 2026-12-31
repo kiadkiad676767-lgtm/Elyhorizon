@@ -1,14 +1,14 @@
 [
   {
     "id": "king-launcher",
-    "date": "2026-12-30",
+    "date": "2026-12-31",
     "tag": "update",
     "image": "client",
     "title": {
-      "en": "Welcome to the King Client launcher"
+      "en": "King Client 0.6.31"
     },
     "text": {
-      "en": "A new dark navy and gold launcher for King Client. Pick a version, manage mods and join servers from one place."
+      "en": "First-time setup now shows live download progress and recovers from stalled connections. Sign in with Microsoft for authenticated play; game files are prepared only after you press Launch."
     }
   },
   {
@@ -20,7 +20,7 @@
       "en": "Cosmetics and custom capes"
     },
     "text": {
-      "en": "Browse capes, hats, wings and pets in 3D, and upload your own cape. Connect a cosmetics server in Settings to use them in game."
+      "en": "Preview capes, hats, wings, auras and emotes in 3D. Microsoft sign-in supplies your game identity for in-game cosmetics, while offline profiles keep their skins and choices on this PC."
     }
   },
   {
@@ -44,7 +44,7 @@
       "en": "Play many Minecraft versions"
     },
     "text": {
-      "en": "King Client installs Minecraft and Java automatically and keeps performance mods up to date."
+      "en": "The native King Client runs Minecraft 26.3. The launcher downloads and prepares game files when you press Launch."
     }
   },
   {

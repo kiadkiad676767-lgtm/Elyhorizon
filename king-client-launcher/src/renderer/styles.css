@@ -523,11 +523,8 @@ kbd {
 }
 
 .dropdown-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  min-width: 100%;
-  z-index: 30;
+  position: fixed;
+  z-index: 1000;
   padding: 6px;
   border-radius: 14px;
   background: var(--glass-strong);
@@ -538,13 +535,19 @@ kbd {
 }
 
 .dropdown-menu.right {
-  left: auto;
-  right: 0;
+  right: auto;
 }
 
 .dropdown-menu.up {
-  top: auto;
-  bottom: calc(100% + 6px);
+  bottom: auto;
+}
+
+.dropdown-menu.version-picker {
+  min-width: 240px;
+}
+
+.dropdown-menu.lang-dropdown {
+  min-width: 180px;
 }
 
 @keyframes pop {
@@ -1837,6 +1840,40 @@ input[type='range'] {
   font-weight: 800;
 }
 
+.account-modes {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.account-mode {
+  flex: 1;
+  border: 0;
+  border-radius: 8px;
+  padding: 9px 10px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.account-mode.active {
+  background: linear-gradient(180deg, var(--gold), var(--gold-dark));
+  color: #1d1300;
+}
+
+.account-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.account-panel[hidden] {
+  display: none;
+}
+
 .account-list {
   display: flex;
   flex-direction: column;
@@ -1981,10 +2018,6 @@ input[type='range'] {
 
 .lang-dropdown .dropdown-button .dropdown-hint {
   display: none;
-}
-
-.lang-dropdown .dropdown-menu {
-  min-width: 180px;
 }
 
 /* ---------- Eigenes Cape ---------- */

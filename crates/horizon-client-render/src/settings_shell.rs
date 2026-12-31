@@ -2588,9 +2588,15 @@ impl<S: Screen> Shell<S> {
     ) {
         let layout = cols.module_menu.expect("module menu columns");
         let [x, y, _, _] = layout.header;
-        style::fill(batch, atlas, [x + 12.0, y + 11.0, 14.0, 14.0], KING_GOLD);
-        style::fill(batch, atlas, [x + 16.0, y + 7.0, 6.0, 22.0], KING_PANEL);
-        style::fill(batch, atlas, [x + 12.0, y + 15.0, 14.0, 6.0], KING_PANEL);
+        batch.sprite_scaled(
+            atlas,
+            "horizon:gui/mark",
+            x + 8.0,
+            y + 6.0,
+            20.0,
+            20.0,
+            u32::MAX,
+        );
         let brand = lang::get("king.client.name");
         let brand_text = Text::literal(brand.clone()).with_color(KING_GOLD);
         batch.text_styled(atlas, &brand_text, x + 34.0, y + 8.0, KING_GOLD, true);

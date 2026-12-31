@@ -70,9 +70,13 @@ export async function currentSkin(): Promise<SkinInfo> {
 
 /** Speichert ein Skin-PNG für den gewählten Offline-Account. */
 export async function saveOfflineSkin(filePath: string): Promise<SkinInfo> {
+  const bytes = await readFile(filePath);
+  return saveOfflineSkinPng(bytes);
+}
+
+export async function saveOfflineSkinPng(bytes: Buffer): Promise<SkinInfo> {
   const account = selectedAccount();
   if (!account || account.type !== 'offline') throw new LocalizedError('error.notLoggedIn');
-  const bytes = await readFile(filePath);
   if (!isSkinPng(bytes)) throw new LocalizedError('error.invalidSkin');
   const png = bytes.toString('base64');
   saveAccountsFile((file) => {

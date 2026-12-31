@@ -107,27 +107,15 @@ fn recover_issues(dir: &Path) -> [Option<crate::save::DatIssue>; 2] {
         crate::save::level_dat_issue(dir, true),
     ]
 }
-/// The SafetyScreen's column (WarningScreen: title, 12 px around the message
-/// box of its lines and 4 px padding, the checkbox, then the buttons, 8 px
-/// apart): the title's top.
-/// `LogoRenderer.extractRenderState`: the logo's top 44 of 64 rows, then the
-/// edition banner's top 14 of 16 rows overlapping its bottom by 7.
-fn draw_logo(atlas: &HudAtlas, batch: &mut HudBatch, w: f32) {
-    batch.texture_blit(
-        atlas,
-        "gui/title/minecraft",
-        [(w / 2.0).floor() - 128.0, 30.0, 256.0, 44.0],
-        [0.0; 2],
-        [256.0, 64.0],
-    );
-    // The edition banner is generated in the atlas for Horizon's branding.
-    batch.sprite_region(
-        atlas,
-        crate::title_edition::SPRITE,
-        [(w / 2.0).floor() - 64.0, 30.0 + 44.0 - 7.0, 128.0, 14.0],
-        128.0,
-        16.0,
-    );
+/// The King Client mark used on the title and onboarding screens.
+fn draw_logo(atlas: &HudAtlas, batch: &mut HudBatch, _w: f32) {
+    let gold = 0xFFD7AE49;
+    let x = 18.0;
+    let y = 16.0;
+    batch.sprite_scaled(atlas, "horizon:gui/mark", x, y, 20.0, 20.0, u32::MAX);
+    let name = lang::get("king.client.name");
+    let wordmark = Text::literal(name).bold().with_color(gold);
+    batch.text_styled(atlas, &wordmark, x + 26.0, y + 3.0, gold, true);
 }
 
 /// `OptimizeWorldScreen.DIMENSION_COLORS`.

@@ -27,7 +27,7 @@ import { setDiscordLauncherRunning, setDiscordPlayerName, stopDiscordRpc } from 
 import { panoramaImages } from './panorama';
 import { serverList } from './servers';
 import { checkForUpdates, installUpdate, startUpdater, updaterState } from './updater';
-import { clearOfflineSkin, currentSkin, saveOfflineSkin } from './skin';
+import { clearOfflineSkin, currentSkin, saveOfflineSkin, saveOfflineSkinPng } from './skin';
 import { DATA_DIR, DEFAULT_API_URL, DEV_MODE, getSettings, saveSettings } from './store';
 
 let win: BrowserWindow | null = null;
@@ -199,6 +199,10 @@ function registerIpc(): void {
     return saveOfflineSkin(file);
   });
   handle('skin:clear', () => clearOfflineSkin());
+  handle('skin:save-offline', (png: string) => {
+    if (typeof png !== 'string' || png.length > 700 * 1024) throw new LocalizedError('error.invalidSkin');
+    return saveOfflineSkinPng(Buffer.from(png.replace(/^data:image\/png;base64,/, ''), 'base64'));
+  });
   handle('skin:pick-image', async () => {
     const result = await dialog.showOpenDialog(mainWindow(), {
       properties: ['openFile'],
@@ -256,6 +260,7 @@ function registerIpc(): void {
   handle('updater:state', () => updaterState());
   handle('updater:check', () => checkForUpdates());
   handle('updater:install', () => installUpdate());
+  handle('discord:invite', () => shell.openExternal('https://discord.gg/tBRmJmpAPB'));
 
   handle('open-folder', async (kind: 'data' | 'instance' | 'logs', version?: string) => {
     const dir =

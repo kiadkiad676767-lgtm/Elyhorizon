@@ -208,6 +208,8 @@ export interface EzApi {
   /** Offline account: pick and save a 64x64 or 64x32 PNG skin. */
   pickOfflineSkin(): Promise<SkinInfo | null>;
   clearOfflineSkin(): Promise<SkinInfo>;
+  /** Save a 64x64 or 64x32 PNG skin to the selected offline account. */
+  saveOfflineSkin(png: string): Promise<SkinInfo>;
 
   play(version: string, server?: string): Promise<void>;
   servers(): Promise<ServerInfo[]>;
@@ -241,6 +243,7 @@ export interface EzApi {
   updateState(): Promise<UpdateState>;
   checkForUpdates(): Promise<UpdateState>;
   installUpdate(): Promise<void>;
+  openDiscord(): Promise<void>;
 
   openFolder(kind: 'data' | 'instance' | 'logs', version?: string): Promise<void>;
   windowControl(action: 'minimize' | 'close'): void;

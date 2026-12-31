@@ -8,11 +8,12 @@ import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises
 import { freemem, homedir, totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { LocalizedError } from '../shared/i18n';
+import { LocalizedError, translate } from '../shared/i18n';
 import type { Progress, ProgressOrStatus } from '../shared/types';
+import { serializeSession, type MicrosoftLaunchAccount } from '../core/launch';
 import { installVersion } from '../core/install';
 import { downloadFile } from '../core/http';
-import { apiUrl, DATA_DIR } from './store';
+import { apiUrl, DATA_DIR, getSettings } from './store';
 
 const VERSION = '26.3';
 /**
@@ -178,22 +179,41 @@ async function choosePreparer(native: { exe: string; root: string }, log: (line:
   });
 }
 
-async function ensureNativePackage(log: (line: string) => void, progress: (p: Progress) => void): Promise<{ exe: string; root: string }> {
+async function ensureNativePackage(
+  log: (line: string) => void,
+  progress: (p: ProgressOrStatus) => void,
+): Promise<{ exe: string; root: string }> {
   const existing = await nativeExecutable();
   if (existing) return existing;
   if (process.platform !== 'win32') {
     throw new LocalizedError('error.server', { details: 'Native client not found. Set HORIZON_NATIVE_DIR or install the King Client package.' });
   }
-  progress({ stage: 'stage.native', done: 0, total: 1 });
+  progress({ kind: 'status', text: translate(getSettings().language, 'stage.native') });
   log('[kingclient] Downloading the native 26.3 client…');
-  await downloadFile({ url: packageUrl(), path: PACKAGE_ZIP });
+  await downloadFile({
+    url: packageUrl(),
+    path: PACKAGE_ZIP,
+    onProgress: (received, total) => {
+      if (total > 0) {
+        progress({ stage: 'stage.native', done: Math.min(received / total, 1), total: 1 });
+        return;
+      }
+      const receivedMb = (received / 1024 / 1024).toFixed(1);
+      progress({
+        kind: 'status',
+        text: translate(getSettings().language, 'stage.nativeDownloadUnknown', { received: receivedMb }),
+      });
+    },
+  });
   progress({ stage: 'stage.native', done: 1, total: 1 });
   log('[kingclient] Extracting the native client…');
+  progress({ stage: 'stage.nativeExtract', done: 0, total: 1 });
   // An older package (another launcher version, another build) is replaced whole.
   await rm(NATIVE_DIR, { force: true, recursive: true }).catch(() => {});
   await mkdir(NATIVE_DIR, { recursive: true });
   const zip = new AdmZip(PACKAGE_ZIP);
-  for (const entry of zip.getEntries()) {
+  const entries = zip.getEntries();
+  for (const [index, entry] of entries.entries()) {
     const name = entry.entryName.replace(/\\/g, '/');
     const prefix = 'King-Client/';
     if (!name.startsWith(prefix)) continue;
@@ -213,7 +233,9 @@ async function ensureNativePackage(log: (line: string) => void, progress: (p: Pr
         });
       }
     }
+    progress({ stage: 'stage.nativeExtract', done: (index + 1) / entries.length, total: 1 });
   }
+  progress({ stage: 'stage.nativeExtract', done: 1, total: 1 });
   await rm(PACKAGE_ZIP, { force: true });
   await writeFile(PACKAGE_MARKER, `${app.getVersion()}\n`).catch(() => {});
   const found = await nativeExecutable();
@@ -339,8 +361,13 @@ export async function launchHorizon(
   onLine: (line: string) => void,
   offline: OfflineLaunchOptions | null = null,
   onProgress?: (p: ProgressOrStatus) => void,
+  session: MicrosoftLaunchAccount | null = null,
 ): Promise<ChildProcess> {
-  const native = await ensureNativePackage(log, progress);
+  const report: (p: ProgressOrStatus) => void = (p) => {
+    if ('kind' in p) onProgress?.(p);
+    else progress(p);
+  };
+  const native = await ensureNativePackage(log, report);
   if (onProgress) onProgress({ kind: 'status', text: 'Reading the game files…' });
   const resources = await prepareResources(native, log, progress);
   progress({ stage: 'stage.starting', done: 1, total: 1 });
@@ -348,6 +375,7 @@ export async function launchHorizon(
   await mkdir(GAME_DIR, { recursive: true });
   const args = ['--game-dir', GAME_DIR, '--resources', resources, '--name', playerName];
   if (server) args.push('--server', server);
+  if (session) args.push('--session-stdin');
   const env: NodeJS.ProcessEnv = { ...process.env, HORIZON_COSMETICS: '1' };
   env.HORIZON_NO_DISCORD = '1';
   delete env.HORIZON_COSMETICS_LOCAL;
@@ -372,8 +400,16 @@ export async function launchHorizon(
   const child = spawn(native.exe, args, {
     cwd: GAME_DIR,
     env,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: [session ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   });
+  if (session) {
+    const stdin = child.stdin;
+    if (!stdin) {
+      child.kill();
+      throw new Error('Could not open the native client session handoff.');
+    }
+    stdin.end(serializeSession(session));
+  }
   for (const stream of [child.stdout, child.stderr]) {
     if (stream) createInterface({ input: stream }).on('line', onLine);
   }

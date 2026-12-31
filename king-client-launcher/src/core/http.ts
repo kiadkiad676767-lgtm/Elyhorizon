@@ -7,8 +7,8 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { LocalizedError } from '../shared/i18n';
 
-export const LAUNCHER_VERSION = '0.2.0';
-export const USER_AGENT = `KingClient-Launcher/${LAUNCHER_VERSION} (github.com/kiadkiad676767-lgtm/Elyhorizon)`;
+export const LAUNCHER_VERSION = '0.6.31';
+export const USER_AGENT = `KingClient-Launcher/${LAUNCHER_VERSION} (github.com/kiadkiad676767-lgtm/KingClient)`;
 
 export class HttpError extends LocalizedError {
   constructor(
@@ -61,6 +61,7 @@ export interface DownloadTask {
   path: string;
   sha1?: string;
   size?: number;
+  onProgress?: (received: number, total: number) => void;
 }
 
 async function fileMatches(task: DownloadTask): Promise<boolean> {
@@ -76,17 +77,41 @@ export async function downloadFile(task: DownloadTask): Promise<void> {
   await withRetries(async () => {
     await mkdir(dirname(task.path), { recursive: true });
     const tmp = `${task.path}.part`;
-    const res = await fetch(task.url, { headers: { 'User-Agent': USER_AGENT } });
-    if (!res.ok || !res.body) throw new HttpError(res.status, task.url, '');
-
-    const hash = createHash('sha1');
-    const hasher = new Transform({
-      transform(chunk, _enc, cb) {
-        hash.update(chunk);
-        cb(null, chunk);
-      },
-    });
+    const controller = new AbortController();
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const armIdleTimeout = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => controller.abort(new Error('Download stalled without receiving data for 120 seconds.')), 120_000);
+    };
     try {
+      armIdleTimeout();
+      const res = await fetch(task.url, { headers: { 'User-Agent': USER_AGENT }, signal: controller.signal });
+      if (!res.ok) throw new HttpError(res.status, task.url, '');
+      if (!res.body) throw new Error(`Download response from ${task.url} had no body.`);
+
+      const contentLength = Number(res.headers.get('content-length'));
+      const total = contentLength > 0 ? contentLength : task.size ?? 0;
+      let received = 0;
+      let lastReportAt = 0;
+      const hash = createHash('sha1');
+      const hasher = new Transform({
+        transform(chunk, _enc, cb) {
+          armIdleTimeout();
+          hash.update(chunk);
+          received += chunk.length;
+          const now = Date.now();
+          if (now - lastReportAt >= 100 || received === total) {
+            lastReportAt = now;
+            task.onProgress?.(received, total);
+          }
+          cb(null, chunk);
+        },
+        flush(cb) {
+          if (idleTimer) clearTimeout(idleTimer);
+          idleTimer = null;
+          cb();
+        },
+      });
       await pipeline(Readable.fromWeb(res.body as import('node:stream/web').ReadableStream), hasher, createWriteStream(tmp));
       const digest = hash.digest('hex');
       if (task.sha1 && digest !== task.sha1.toLowerCase()) {
@@ -96,6 +121,8 @@ export async function downloadFile(task: DownloadTask): Promise<void> {
     } catch (e) {
       await rm(tmp, { force: true });
       throw e;
+    } finally {
+      if (idleTimer) clearTimeout(idleTimer);
     }
   });
 }

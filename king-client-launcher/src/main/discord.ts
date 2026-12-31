@@ -3,9 +3,10 @@ import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildDiscordActivity } from './discordActivity';
+import { discordApplicationId } from './discordConfig';
 import { getSettings } from './store';
 
-const APP_ID = process.env.KINGCLIENT_DISCORD_APP_ID ?? '1563857609738690560';
+const APP_ID = discordApplicationId();
 const IMAGE_KEY = process.env.KINGCLIENT_DISCORD_IMAGE_KEY ?? 'kingclient';
 const RETRY_MS = 15_000;
 const CONNECT_TIMEOUT_MS = 1_000;
@@ -20,6 +21,7 @@ let connecting = false;
 let retryTimer: NodeJS.Timeout | null = null;
 let gameStartedAt = 0;
 let warnedUnavailable = false;
+let warnedMissingAppId = false;
 let log: (message: string) => void = () => {};
 
 function socketPaths(): string[] {
@@ -152,6 +154,13 @@ function scheduleRetry(): void {
 
 async function connect(): Promise<void> {
   if ((!launcherRunning && !gameRunning) || connecting || socket) return;
+  if (!APP_ID) {
+    if (!warnedMissingAppId) {
+      log('Discord Rich Presence is disabled until KINGCLIENT_DISCORD_APP_ID is set to a King Client Discord application.');
+      warnedMissingAppId = true;
+    }
+    return;
+  }
   connecting = true;
   try {
     for (const path of socketPaths()) {
