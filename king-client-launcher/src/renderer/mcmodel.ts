@@ -245,13 +245,21 @@ export function buildPlayer(skin: THREE.Texture, slim: boolean): PlayerParts {
 }
 
 /** Cape wie im Spiel: hinter dem Körper, leicht nach hinten geneigt. */
-export function buildCape(texture: THREE.Texture): THREE.Group {
+export function buildCape(texture: THREE.Texture): BuiltModel {
   const holder = new THREE.Group();
   holder.position.set(0, 0, 2);
   // setupAnim des Capes ergibt zusammen mit der Grundpose: zuerst 180° um Y, dann 6° um X
   holder.quaternion.setFromEuler(new THREE.Euler(6 * DEG, Math.PI, 0, 'XYZ'));
-  holder.add(new THREE.Mesh(mcCube({ from: [-5, 0, -1], size: [10, 16, 1], uv: [0, 0] }, 64, 32), material(texture)));
-  return holder;
+  const mesh = new THREE.Mesh(mcCube({ from: [-5, 0, -1], size: [10, 16, 1], uv: [0, 0] }, 64, 32), material(texture));
+  holder.add(mesh);
+  // Das Cape flattert im Spiel leicht mit; die Vorschau zeigt diese Bewegung.
+  const animated: AnimatedPart[] = [{
+    object: mesh,
+    animation: { type: 'flap', axis: 'x', amplitude: 6, speed: 1, phase: 0 },
+    baseRotation: mesh.rotation.clone(),
+    baseY: mesh.position.y,
+  }];
+  return { group: holder, animated };
 }
 
 /** Alte 64×32-Skins in das heutige 64×64-Format umwandeln (linkes Bein/Arm = gespiegelt rechts). */

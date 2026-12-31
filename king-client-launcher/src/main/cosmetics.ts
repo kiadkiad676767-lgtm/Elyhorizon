@@ -301,20 +301,27 @@ async function workerFetch<T>(method: string, path: string, body?: unknown, retr
 
 export async function cosmeticsState(): Promise<CosmeticsState> {
   const base = api();
-  if (!base) return { online: false, catalog: [], equipped: parseEquipped(null), customCape: null, error: t('cosmetics.noServer'), owned: [] };
+  const earlyCustomCape = selectedAccount()?.type === 'offline' && selectedAccount()?.offlineCapePng
+    ? `data:image/png;base64,${selectedAccount()!.offlineCapePng}`
+    : null;
+  if (!base) return { online: false, catalog: [], equipped: parseEquipped(null), customCape: earlyCustomCape, error: t('cosmetics.noServer'), owned: [] };
 
   let entries: UnlockEntry[];
   try {
     entries = await fetchUnlocks(base);
     unlockCaches.set(base, new Map(entries.map((e) => [e.id, e])));
   } catch {
-    return { online: false, catalog: [], equipped: parseEquipped(null), customCape: null, error: t('cosmetics.offline'), owned: [] };
+    return { online: false, catalog: [], equipped: parseEquipped(null), customCape: earlyCustomCape, error: t('cosmetics.offline'), owned: [] };
   }
 
   const loaded = await Promise.all(entries.map((e) => loadItem(base, e)));
   let owned: string[] = [];
   let equipped = parseEquipped(null);
   let error: string | null = null;
+  const selected = selectedAccount();
+  const customCape = selected?.type === 'offline' && selected.offlineCapePng
+    ? `data:image/png;base64,${selected.offlineCapePng}`
+    : null;
   const account = selectedAccount();
   if (!account) {
     error = t('cosmetics.loginRequired');
@@ -340,7 +347,7 @@ export async function cosmeticsState(): Promise<CosmeticsState> {
     unlocksAt: item.entry.unlocks_at ?? null,
     owned: ownedSet.has(item.entry.id),
   }));
-  return { online: true, catalog, equipped, customCape: null, error, owned };
+  return { online: true, catalog, equipped, customCape, error, owned };
 }
 
 /** 3D model of an item, converted from the Worker's Horizon format. */
@@ -402,12 +409,26 @@ export async function worn(players: string[]): Promise<unknown> {
   return postJson(`${api()}/v1/worn`, { players });
 }
 
-/** The Worker has no custom cape upload; kept for the existing IPC surface. */
-export async function uploadCape(_png: Buffer): Promise<CosmeticsState> {
+/** Saves a custom cape for the selected (offline) account; online accounts have no Worker upload yet. */
+export async function uploadCape(png: Buffer): Promise<CosmeticsState> {
+  const account = selectedAccount();
+  if (account?.type === 'offline') {
+    saveAccountsFile((file) => {
+      const target = file.accounts.find((a) => a.id === account.id);
+      if (target) target.offlineCapePng = png.toString('base64');
+    });
+  }
   return cosmeticsState();
 }
 
 export async function removeCustomCape(): Promise<CosmeticsState> {
+  const account = selectedAccount();
+  if (account?.type === 'offline') {
+    saveAccountsFile((file) => {
+      const target = file.accounts.find((a) => a.id === account.id);
+      if (target) delete target.offlineCapePng;
+    });
+  }
   return cosmeticsState();
 }
 

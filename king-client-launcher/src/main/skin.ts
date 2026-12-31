@@ -109,6 +109,16 @@ export async function clearOfflineSkin(): Promise<SkinInfo> {
   return currentSkin();
 }
 
+/** Schreibt das Offline-Cape-PNG in eine Datei für HORIZON_OFFLINE_CAPE. */
+export async function offlineCapeFile(account: StoredAccount): Promise<{ path: string } | null> {
+  if (!account.offlineCapePng) return null;
+  const dir = join(DATA_DIR, 'horizon', 'offline-capes');
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, `${account.id}.png`);
+  await writeFile(path, Buffer.from(account.offlineCapePng, 'base64'));
+  return { path };
+}
+
 /** Schreibt das Offline-Skin-PNG in eine Datei für HORIZON_OFFLINE_SKIN. */
 export async function offlineSkinFile(account: StoredAccount): Promise<{ path: string; slim: boolean } | null> {
   if (!account.offlineSkinPng) return null;

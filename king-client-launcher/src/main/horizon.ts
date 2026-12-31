@@ -328,6 +328,7 @@ export interface OfflineLaunchOptions {
   cosmeticsDir: string;
   skinPath: string | null;
   skinSlim: boolean;
+  capePath: string | null;
 }
 
 export async function launchHorizon(
@@ -352,11 +353,15 @@ export async function launchHorizon(
   delete env.HORIZON_COSMETICS_API;
   delete env.HORIZON_OFFLINE_SKIN;
   delete env.HORIZON_OFFLINE_SKIN_MODEL;
+  delete env.HORIZON_OFFLINE_CAPE;
   if (offline) {
     env.HORIZON_COSMETICS_LOCAL = offline.cosmeticsDir;
     if (offline.skinPath) {
       env.HORIZON_OFFLINE_SKIN = offline.skinPath;
       env.HORIZON_OFFLINE_SKIN_MODEL = offline.skinSlim ? 'slim' : 'classic';
+    }
+    if (offline.capePath) {
+      env.HORIZON_OFFLINE_CAPE = offline.capePath;
     }
     log(`[kingclient] Starting ${native.exe} (26.3 Rust) with offline cosmetics ${offline.cosmeticsDir}`);
   } else {

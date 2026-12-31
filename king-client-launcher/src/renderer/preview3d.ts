@@ -174,9 +174,9 @@ export class PlayerPreview {
     if (!textureUrl) return this.clear('cape');
     const texture = await loadTexture(textureUrl);
     this.clear('cape');
-    const group = buildCape(texture);
-    this.slots.cape = { group, animated: [] };
-    this.attach('cape', group);
+    const built = buildCape(texture);
+    this.slots.cape = built;
+    this.attach('cape', built.group);
   }
 
   async setModel(slot: Exclude<CosmeticSlot, 'cape'>, model: ModelJson | null, textureUrl: string | null): Promise<void> {
@@ -184,6 +184,10 @@ export class PlayerPreview {
     const texture = await loadTexture(textureUrl);
     this.clear(slot);
     const built = buildModel(model, texture);
+    // Auren sollen in der Vorschau sichtbar rotieren, auch wenn das Modell selbst keine Animation trägt.
+    if (slot === 'aura' && built.animated.length === 0) {
+      built.animated.push({ object: built.group, animation: { type: 'spin', axis: 'y', amplitude: 0, speed: 0.5, phase: 0 }, baseRotation: built.group.rotation.clone(), baseY: built.group.position.y });
+    }
     this.slots[slot] = built;
     this.attach(slot, built.group);
   }
@@ -234,8 +238,11 @@ export async function renderThumbnail(slot: CosmeticSlot, textureUrl: string, mo
   const texture = await loadTexture(textureUrl);
   const root = new THREE.Group();
   root.scale.set(-1, -1, 1); // wie beim Spieler: Minecraft-Modellraum
-  if (slot === 'cape') root.add(buildCape(texture));
-  else if (model) {
+  if (slot === 'cape') {
+    const built = buildCape(texture);
+    animate(built.animated, 0.3);
+    root.add(built.group);
+  } else if (model) {
     const built = buildModel(model, texture);
     animate(built.animated, 0.3);
     root.add(built.group);

@@ -86,6 +86,8 @@ export interface StoredAccount {
   /** Offline account: saved skin PNG (base64) and arm model. */
   offlineSkinPng?: string;
   offlineSkinSlim?: boolean;
+  /** Offline account: saved cape PNG (base64) for HORIZON_OFFLINE_CAPE. */
+  offlineCapePng?: string;
   /** Offline account: equipped Worker cosmetics stored on this PC. */
   offlineEquipped?: Record<string, string | null>;
   /** Offline account: key returned by /v1/auth/offline for this name. */

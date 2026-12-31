@@ -8,7 +8,7 @@ import { instanceDir, openInstance } from '../core/instances';
 import { selectedAccount } from './accounts';
 import { launchHorizon, type OfflineLaunchOptions } from './horizon';
 import { offlineCosmeticsDir } from './cosmetics';
-import { offlineSkinFile } from './skin';
+import { offlineCapeFile, offlineSkinFile } from './skin';
 import { DATA_DIR, getSettings } from './store';
 
 let versionsCache: GameVersion[] | null = null;
@@ -61,7 +61,8 @@ export async function play(version: string, win: BrowserWindow, server: string |
     if (account.type === 'offline') {
       const dir = await offlineCosmeticsDir(account);
       const skin = await offlineSkinFile(account);
-      offline = { cosmeticsDir: dir, skinPath: skin?.path ?? null, skinSlim: !!skin?.slim };
+      const cape = await offlineCapeFile(account);
+      offline = { cosmeticsDir: dir, skinPath: skin?.path ?? null, skinSlim: !!skin?.slim, capePath: cape?.path ?? null };
     }
     child = await launchHorizon(account.name, server, log, progress, log, offline, progress);
   } finally {
