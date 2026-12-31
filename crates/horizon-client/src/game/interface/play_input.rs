@@ -316,6 +316,14 @@ impl Game<'_> {
         raw: KeyCode,
         source: Source,
     ) -> Result<()> {
+        // Right Shift is reserved for King Client's module menu. Do not route it
+        // through sneak or another mapping, and ignore OS repeat while held.
+        if raw == KeyCode::ShiftRight {
+            if pressed && !repeat {
+                self.key_pressed(key, raw)?;
+            }
+            return Ok(());
+        }
         if self.screen == Screen::Playing && self.replay.playing() {
             if !pressed {
                 self.keys.release(&key, source);

@@ -10,8 +10,8 @@ use crate::{
 };
 use horizon_hooks::pages::{self as added, Act, Label};
 
-const TITLE: &str = "horizon.pages.extras";
-const ABOUT: &str = "horizon.pages.extras.tooltip";
+const TITLE: &str = "king.modules.title";
+const ABOUT: &str = "king.modules.tooltip";
 /// The group of the mod that replaced an extra.
 const MODS: &str = "horizon.pages.mods";
 const ZOOM: &str = "horizon.extras.zoom";
@@ -201,7 +201,7 @@ impl Screen for ExtrasScreen {
     type Page = ();
     type Row = ExtraRow;
     fn title(&self) -> &'static str {
-        TITLE
+        "king.modules.title"
     }
     fn note_lines(&self) -> usize {
         NOTE_LINES
@@ -229,6 +229,27 @@ impl Screen for ExtrasScreen {
                     if let Some(group) = groups.last_mut() {
                         group.rows.push(item_row(item, s));
                     }
+                }
+            }
+        }
+        // King modules bring these visual extras into the dedicated menu too.
+        // Their implementations and persistence remain the existing extras systems.
+        let look = group_named(&mut groups, "horizon.extras.header.look");
+        look.rows.push(item_row(extras::Item::Fullbright, s));
+        look.rows.push(item_row(extras::Item::DynamicLights, s));
+        look.rows
+            .push(item_row(extras::Item::HideBlockParticles, s));
+
+        // Reuse the existing PvP/HUD rows instead of creating a second settings model.
+        let mut pvp_name = "horizon.pvp.header.crosshair";
+        for row in crate::pvp::rows() {
+            match row {
+                Err(name) => pvp_name = name,
+                Ok(opt) => {
+                    let item = extras::Item::Pvp(opt);
+                    group_named(&mut groups, pvp_name)
+                        .rows
+                        .push(item_row(item, s));
                 }
             }
         }

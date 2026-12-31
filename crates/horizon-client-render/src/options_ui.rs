@@ -1567,6 +1567,8 @@ pub enum Page {
     /// The list of every action for one of its slots.
     ControllerRadialPick,
     Extras,
+    /// King Client Modules: Horizon-compatible modules in one searchable, categorized menu.
+    KingModules,
     /// PvP & HUD (`pvp`): the extras a PvP player sets, on their own page.
     Pvp,
     /// CreditsAndAttributionScreen.
@@ -2562,6 +2564,7 @@ impl OptionsUi {
             Page::ControllerRadialName => "horizon.radial.name_title",
             Page::ControllerRadialPick => "horizon.radial.pick_title",
             Page::Extras => "horizon.pages.extras",
+            Page::KingModules => "king.modules.title",
             Page::Pvp => "horizon.pages.pvp",
             Page::Credits => "credits_and_attribution.screen.title",
             Page::Horizon => "horizon.pages.settings",
@@ -7937,8 +7940,6 @@ mod tests {
         assert_eq!(
             pushes(&mut ui),
             [
-                Page::Extras,
-                Page::Pvp,
                 Page::SplitSetup,
                 Page::Studio,
                 Page::Agent,

@@ -19,15 +19,14 @@ pub(crate) fn give_menus() {
     let (blocks, dark) = (theme::BLOCKS_DARK, theme::DARK);
     horizon_client::menu_style::install(MenuStyle {
         settings: SettingsColours {
-            page: blocks.page,
+            page: 0x0b0b0d,
             ink: blocks.ink,
             ink_soft: blocks.ink_soft,
             muted: blocks.muted,
             outline: blocks.outline,
-            accent: blocks.accent,
-            face: blocks.face,
-            // The face's hover, lighter than `face`: the settings screen's own shade.
-            face_hover: 0x6a50e6,
+            accent: 0xd4af37,
+            face: 0xb08d57,
+            face_hover: 0xe0c158,
             success: blocks.success,
             warn: blocks.warn,
             danger: blocks.danger,

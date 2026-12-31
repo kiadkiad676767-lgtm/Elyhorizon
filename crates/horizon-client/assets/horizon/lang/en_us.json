@@ -1,4 +1,7 @@
 {
+  "king.client.name": "King Client",
+  "king.modules.title": "Modules",
+  "king.modules.tooltip": "Enable and configure King Client modules. Search and choose a category to find a setting.",
   "horizon.no_resources.title": "No prepared game files",
   "horizon.no_resources.prepare": "Prepare them with horizon-prepare --prepare, or pass --resources <folder>.",
   "horizon.no_resources.looked_in": "No prepared game files in %s",
