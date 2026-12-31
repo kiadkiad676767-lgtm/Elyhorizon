@@ -20,9 +20,7 @@ fn king_modules_action(
     }
     match screen {
         Screen::Playing if !title => KingModulesAction::Open,
-        Screen::Options
-            if options_page == Some(horizon_client::options_ui::Page::KingModules) =>
-        {
+        Screen::Options if options_page == Some(horizon_client::options_ui::Page::KingModules) => {
             KingModulesAction::Close
         }
         _ => KingModulesAction::None,
@@ -30,6 +28,24 @@ fn king_modules_action(
 }
 
 impl Game<'_> {
+    pub(super) fn right_shift_modules_key(
+        &mut self,
+        key: KeyCode,
+        pressed: bool,
+        repeat: bool,
+    ) -> Result<bool> {
+        let options_page = (self.screen == Screen::Options).then(|| self.ui.options.page());
+        if king_modules_action(self.screen, self.title.is_some(), options_page, key)
+            == KingModulesAction::None
+        {
+            return Ok(false);
+        }
+        if pressed && !repeat {
+            self.key_pressed(key, key)?;
+        }
+        Ok(true)
+    }
+
     /// A key press while a world is open (keyboard or control socket). `key`
     /// is the vanilla default the pressed mapping translates to, `raw` the
     /// physical key as pressed (the same where the caller had no window key):
@@ -37,16 +53,13 @@ impl Game<'_> {
     /// the container's hotbar keys are now (`checkHotbarKeyPressed`).
     pub(super) fn key_pressed(&mut self, key: KeyCode, raw: KeyCode) -> Result<()> {
         let options_page = (self.screen == Screen::Options).then(|| self.ui.options.page());
-        let modules_action = king_modules_action(
-            self.screen,
-            self.title.is_some(),
-            options_page,
-            raw,
-        );
+        let modules_action =
+            king_modules_action(self.screen, self.title.is_some(), options_page, raw);
         match modules_action {
             KingModulesAction::Open => {
                 self.release_use_for_keybind_screen();
                 self.open_options_at(false, horizon_client::options_ui::Page::KingModules);
+                self.capture(false);
             }
             KingModulesAction::Close => {
                 self.settings.save(&Self::options_path());
@@ -406,12 +419,7 @@ mod king_modules_key_tests {
     #[test]
     fn right_shift_opens_and_closes_only_the_modules_menu() {
         assert_eq!(
-            king_modules_action(
-                Screen::Playing,
-                false,
-                None,
-                KeyCode::ShiftRight,
-            ),
+            king_modules_action(Screen::Playing, false, None, KeyCode::ShiftRight,),
             KingModulesAction::Open,
         );
         assert_eq!(

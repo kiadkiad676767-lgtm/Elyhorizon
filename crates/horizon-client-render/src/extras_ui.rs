@@ -26,6 +26,7 @@ const ZOOM_ID: &str = "zoom";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ExtraRow {
     Item(Item),
+    HudEditor,
     /// The Zoom mod, at this place among the installed ones, on or off.
     Zoom(usize),
     /// Its own settings page.
@@ -195,7 +196,17 @@ fn zoom_rows(s: &Settings) -> Vec<Row<ExtraRow>> {
 
 /// The page itself holds nothing: everything it shows is in the settings.
 #[derive(Default)]
-pub(crate) struct ExtrasScreen;
+pub(crate) struct ExtrasScreen {
+    in_world: bool,
+    king_modules: bool,
+}
+
+impl ExtrasScreen {
+    pub(crate) fn set_context(&mut self, in_world: bool, king_modules: bool) {
+        self.in_world = in_world;
+        self.king_modules = king_modules;
+    }
+}
 
 impl Screen for ExtrasScreen {
     type Page = ();
@@ -212,13 +223,28 @@ impl Screen for ExtrasScreen {
         for (_, section) in sections() {
             section.rows(&mut added);
         }
-        shell::stamp_of(&(&s.extras, &s.mods, added))
+        shell::stamp_of(&(&s.extras, &s.mods, added, self.in_world, self.king_modules))
     }
     fn sheets(&self, s: &Settings) -> Vec<Sheet<(), ExtraRow>> {
-        let mut groups = vec![Group {
+        let mut groups = Vec::new();
+        if self.king_modules {
+            groups.push(Group {
+                name: "horizon.pvp.header.hud",
+                rows: vec![
+                    Row::new(
+                        ExtraRow::HudEditor,
+                        lang::get("horizon.pvp.editor"),
+                        Value::Press,
+                    )
+                    .about(lang::get("horizon.pvp.editor.tooltip"))
+                    .live(self.in_world),
+                ],
+            });
+        }
+        groups.push(Group {
             name: MODS,
             rows: zoom_rows(s),
-        }];
+        });
         for row in extras::rows() {
             match row {
                 Err(name) => groups.push(Group {
@@ -265,6 +291,12 @@ impl Screen for ExtrasScreen {
                 item.cycle(&mut s.extras, back);
                 vec![Output::Event(Event::Changed)]
             }
+            ExtraRow::HudEditor => {
+                vec![
+                    Output::Event(Event::ButtonClick),
+                    Output::Event(Event::HudEditor),
+                ]
+            }
             ExtraRow::Zoom(i) => {
                 s.mods.toggle(i);
                 vec![Output::Event(Event::Changed)]
@@ -309,9 +341,44 @@ mod tests {
     const SIZE: (f32, f32) = (854.0, 480.0);
 
     fn rows_of(s: &Settings) -> Vec<Row<ExtraRow>> {
-        let sheets = ExtrasScreen.sheets(s);
+        let sheets = ExtrasScreen::default().sheets(s);
         let groups = sheets.into_iter().flat_map(|sheet| sheet.groups);
         groups.flat_map(|group| group.rows).collect()
+    }
+
+    #[test]
+    fn king_modules_exposes_the_hud_editor_only_as_an_in_world_action() {
+        let mut screen = ExtrasScreen::default();
+        let settings = Settings::default();
+        screen.set_context(false, true);
+        let row = screen
+            .sheets(&settings)
+            .into_iter()
+            .flat_map(|sheet| sheet.groups)
+            .flat_map(|group| group.rows)
+            .find(|row| row.id == ExtraRow::HudEditor)
+            .unwrap();
+        assert!(!row.live);
+
+        screen.set_context(true, true);
+        let row = screen
+            .sheets(&settings)
+            .into_iter()
+            .flat_map(|sheet| sheet.groups)
+            .flat_map(|group| group.rows)
+            .find(|row| row.id == ExtraRow::HudEditor)
+            .unwrap();
+        assert!(row.live);
+
+        screen.set_context(true, false);
+        assert!(
+            !screen
+                .sheets(&settings)
+                .into_iter()
+                .flat_map(|sheet| sheet.groups)
+                .flat_map(|group| group.rows)
+                .any(|row| row.id == ExtraRow::HudEditor)
+        );
     }
 
     /// Greyed exactly while its own switch is off, so it takes no press then.
@@ -537,7 +604,7 @@ mod tests {
     fn a_section_joins_the_group_its_title_names_and_heads_its_own() {
         with_section();
         let s = Settings::default();
-        let sheets = ExtrasScreen.sheets(&s);
+        let sheets = ExtrasScreen::default().sheets(&s);
         let groups = &sheets[0].groups;
         let ids = |name: &str| -> Vec<ExtraRow> {
             let group = groups.iter().find(|g| g.name == name).unwrap();

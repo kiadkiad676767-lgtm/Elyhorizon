@@ -1,7 +1,7 @@
 {
   "name": "king-client-launcher",
   "productName": "King Client",
-  "version": "0.6.28",
+  "version": "0.6.29",
   "description": "King Client – Minecraft Launcher & PvP Client",
   "author": "King Client",
   "license": "MIT",
@@ -9,6 +9,7 @@
   "main": "dist/main/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json && node scripts/build-renderer.mjs",
+    "test": "npm run build && node --test tests/*.test.cjs",
     "start": "npm run build && node scripts/start.mjs",
     "dist": "node scripts/build-native.mjs && tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json && node scripts/build-renderer.mjs --minify && electron-builder --win --publish never",
     "thumbnails": "npm run build && node scripts/start.mjs scripts/thumbnails.cjs"

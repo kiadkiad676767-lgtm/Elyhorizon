@@ -8,6 +8,7 @@ import { instanceDir, openInstance } from '../core/instances';
 import { selectedAccount } from './accounts';
 import { launchHorizon, type OfflineLaunchOptions } from './horizon';
 import { offlineCosmeticsDir } from './cosmetics';
+import { setDiscordGameRunning } from './discord';
 import { offlineCapeFile, offlineSkinFile } from './skin';
 import { DATA_DIR, getSettings } from './store';
 
@@ -77,6 +78,7 @@ export async function play(version: string, win: BrowserWindow, server: string |
   // preparer/log writer finishes. The native client path can take several
   // seconds on Windows, so keep the play button disabled until then.
   state = { running: true, version };
+  setDiscordGameRunning(true, log);
   send('game-state', state);
   if (getSettings().launcherBehavior === 'hide') win.hide();
 
@@ -85,6 +87,7 @@ export async function play(version: string, win: BrowserWindow, server: string |
     if (child !== proc) return;
     child = null;
     state = { running: false, exitCode: code, crashed, lastLines: crashed ? lastLines.slice(-60) : [] };
+    setDiscordGameRunning(false, log);
     if (!win.isDestroyed()) {
       win.show();
       send('game-state', state);

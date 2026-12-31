@@ -270,6 +270,9 @@ impl Game<'_> {
         pressed: bool,
         repeat: bool,
     ) -> Result<()> {
+        if self.right_shift_modules_key(key, pressed, repeat)? {
+            return Ok(());
+        }
         for mapped in self.settings.keys.translate_all(key) {
             match mapped {
                 Ok(k) => {
@@ -316,12 +319,8 @@ impl Game<'_> {
         raw: KeyCode,
         source: Source,
     ) -> Result<()> {
-        // Right Shift is reserved for King Client's module menu. Do not route it
-        // through sneak or another mapping, and ignore OS repeat while held.
         if raw == KeyCode::ShiftRight {
-            if pressed && !repeat {
-                self.key_pressed(key, raw)?;
-            }
+            self.right_shift_modules_key(raw, pressed, repeat)?;
             return Ok(());
         }
         if self.screen == Screen::Playing && self.replay.playing() {
@@ -341,8 +340,7 @@ impl Game<'_> {
         }
         let toggle_options = [self.settings.toggle_crouch, self.settings.toggle_sprint];
         let held_elsewhere = !pressed
-            && toggle_slot(key)
-                .is_some_and(|slot| self.toggle_held_elsewhere(slot, key, source));
+            && toggle_slot(key).is_some_and(|slot| self.toggle_held_elsewhere(slot, key, source));
         let screen_open = !gameplay_has_keyboard(
             self.screen,
             self.title.is_some(),

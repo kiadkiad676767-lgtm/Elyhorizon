@@ -3,6 +3,10 @@ import type { Dictionary } from './index';
 const tr: Dictionary = {
   'app.loading': 'Yükleniyor…',
   'app.startupTimeout': 'Başlatıcı çok uzun sürede açılıyor. Kapatıp yeniden açın.',
+  'launch.overlayTitle': 'King Client hazırlanıyor',
+  'launch.overlaySubtitle': 'Oyun hazırlanıyor. Bu işlem biraz sürebilir.',
+  'discord.presence.details': 'Oyunda',
+  'discord.presence.state': 'King Client',
 
   'nav.play': 'Oyna',
   'nav.mods': 'Modlar',
@@ -275,7 +279,7 @@ const tr: Dictionary = {
   'cosmetics.locked': 'Locked',
   'cosmetics.emoteSent': 'Emote played.',
   'error.invalidCode': 'Invalid code.',
-  'error.offlineWorker': 'Could not sign in to cosmetics. This offline name is already registered and the key is missing.',
+  'error.offlineWorker': 'Kozmetiklere giriş yapılamadı: bu çevrimdışı ad için kayıtlı bir anahtar yok. Başka bir ad kullanın veya anahtarı sunucu tarafında geri yükletin.',
   'settings.themeOpen': 'Open',
   'settings.themeClose': 'Remove',
   'settings.themeSet': 'Theme image set.',

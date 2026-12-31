@@ -32,8 +32,14 @@ impl OptionsUi {
         self.graphics.screen.output = self.output;
         self.shader.screen.rays = self.output.rays;
         match self.page() {
-            Page::Extras => Some(&mut self.extras),
-            Page::KingModules => Some(&mut self.extras),
+            Page::Extras => {
+                self.extras.screen.set_context(self.in_world, false);
+                Some(&mut self.extras)
+            }
+            Page::KingModules => {
+                self.extras.screen.set_context(self.in_world, true);
+                Some(&mut self.extras)
+            }
             page if Self::graphics_page(page).is_some() => Some(&mut self.graphics),
             Page::ControllerRadial => Some(&mut self.radial),
             Page::ControllerRadialPick => Some(&mut self.radial_pick),

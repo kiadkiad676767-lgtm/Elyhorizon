@@ -10957,6 +10957,10 @@ impl Game<'_> {
                         return Ok(());
                     };
                     let pressed = event.state == ElementState::Pressed;
+                    // Reserve Right Shift before a screen or module can consume it.
+                    if self.right_shift_modules_key(key, pressed, event.repeat)? {
+                        return Ok(());
+                    }
                     if self.key_press_canceled(key, pressed, event.repeat) {
                         return Ok(());
                     }

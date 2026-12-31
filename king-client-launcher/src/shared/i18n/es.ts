@@ -3,6 +3,10 @@ import type { Dictionary } from './index';
 const es: Dictionary = {
   'app.loading': 'Cargando…',
   'app.startupTimeout': 'El inicio del launcher tardó demasiado. Ciérralo y vuelve a abrirlo.',
+  'launch.overlayTitle': 'Preparando King Client',
+  'launch.overlaySubtitle': 'Preparando el juego. Esto puede tardar un poco.',
+  'discord.presence.details': 'En el juego',
+  'discord.presence.state': 'King Client',
 
   'nav.play': 'Jugar',
   'nav.mods': 'Mods',
@@ -275,7 +279,7 @@ const es: Dictionary = {
   'cosmetics.locked': 'Locked',
   'cosmetics.emoteSent': 'Emote played.',
   'error.invalidCode': 'Invalid code.',
-  'error.offlineWorker': 'Could not sign in to cosmetics. This offline name is already registered and the key is missing.',
+  'error.offlineWorker': 'No se pudo iniciar sesión en cosméticos: este nombre sin conexión no tiene una clave guardada. Usa otro nombre o solicita que restauren la clave en el servidor.',
   'settings.themeOpen': 'Open',
   'settings.themeClose': 'Remove',
   'settings.themeSet': 'Theme image set.',

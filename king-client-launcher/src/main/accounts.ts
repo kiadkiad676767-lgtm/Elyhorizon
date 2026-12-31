@@ -15,7 +15,16 @@ import {
   type MinecraftSession,
 } from '../core/microsoft';
 import { MS_CLIENT_ID } from './constants';
-import { DEV_MODE, getAccountsFile, getSettings, protect, saveAccountsFile, unprotect, type StoredAccount } from './store';
+import {
+  DEV_MODE,
+  getAccountsFile,
+  getSettings,
+  offlineWorkerKey,
+  protect,
+  saveAccountsFile,
+  unprotect,
+  type StoredAccount,
+} from './store';
 
 export function accountsState(): AccountsState {
   const file = getAccountsFile();
@@ -119,6 +128,7 @@ export function addOffline(name: string, password: string): AccountsState {
       uuid: offlineUuid(name),
       passwordSalt,
       passwordHash: hashPassword(password, passwordSalt),
+      offlineWorkerKey: offlineWorkerKey(name),
     });
     f.selectedId = id;
   });

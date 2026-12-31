@@ -2,6 +2,10 @@
 const en = {
   'app.loading': 'Loading…',
   'app.startupTimeout': 'Launcher startup timed out. Close and reopen the launcher to try again.',
+  'launch.overlayTitle': 'Preparing King Client',
+  'launch.overlaySubtitle': 'Preparing the game. This may take a little while.',
+  'discord.presence.details': 'In Game',
+  'discord.presence.state': 'King Client',
 
   'nav.play': 'Play',
   'nav.mods': 'Mods',
@@ -274,7 +278,7 @@ const en = {
   'cosmetics.locked': 'Locked',
   'cosmetics.emoteSent': 'Emote played.',
   'error.invalidCode': 'Invalid code.',
-  'error.offlineWorker': 'Could not sign in to cosmetics. This offline name is already registered and the key is missing.',
+  'error.offlineWorker': 'Cosmetics sign-in failed because this offline name has no saved key. Use another name or have the missing key restored server-side.',
   'settings.themeOpen': 'Open',
   'settings.themeClose': 'Remove',
   'settings.themeSet': 'Theme image set.',

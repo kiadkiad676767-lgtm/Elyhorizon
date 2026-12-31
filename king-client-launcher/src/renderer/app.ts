@@ -274,6 +274,17 @@ function renderPlayButton(): void {
   $('play-fill').style.width = starting ? '60%' : '0%';
 }
 
+function showLaunchOverlay(status = t('launch.overlaySubtitle')): void {
+  $('launch-overlay').hidden = false;
+  $('launch-overlay-status').textContent = status;
+  $('launch-overlay-fill').classList.add('indeterminate');
+}
+
+function hideLaunchOverlay(): void {
+  $('launch-overlay').hidden = true;
+  $('launch-overlay-fill').classList.remove('indeterminate');
+}
+
 async function launch(server?: string): Promise<void> {
   const version = versionPicker.value;
   if (!version) return;
@@ -284,10 +295,12 @@ async function launch(server?: string): Promise<void> {
   if (server) showPage('home');
   if (starting) return;
   starting = true;
+  showLaunchOverlay();
   renderPlayButton();
   try {
     await ez.play(version, server);
   } catch (e) {
+    hideLaunchOverlay();
     showError($('play-error'), e);
   } finally {
     starting = false;
@@ -303,9 +316,11 @@ ez.onProgress((p) => {
     $('progress').hidden = true;
     statusTimer && clearInterval(statusTimer);
     statusTimer = null;
+    if (typeof p === 'string' && starting) showLaunchOverlay(p);
     return;
   }
   if ('kind' in p && (p as StatusProgress).kind === 'status' && (p as StatusProgress).text != null) {
+    if (starting) showLaunchOverlay((p as StatusProgress).text!);
     $('progress').hidden = false;
     $('progress-status').textContent = (p as StatusProgress).text;
     $('progress-status').hidden = false;
@@ -322,12 +337,18 @@ ez.onProgress((p) => {
   statusTimer = null;
   $('progress').hidden = false;
   const pr = p as Progress;
+  if (starting) {
+    showLaunchOverlay(t(pr.stage as I18nKey));
+    $('launch-overlay-fill').classList.remove('indeterminate');
+    $('launch-overlay-fill').style.width = `${pr.total ? Math.round((pr.done / pr.total) * 100) : 8}%`;
+  }
   $('progress-stage').textContent = t(pr.stage as I18nKey);
   $('progress-count').textContent = pr.total > 1 ? `${pr.done} / ${pr.total}` : '';
   $('play-fill').style.width = `${pr.total ? Math.round((pr.done / pr.total) * 100) : 0}%`;
 });
 
 ez.onGameState((s) => {
+  hideLaunchOverlay();
   game = s;
   renderPlayButton();
   if (!s.running && s.crashed) {

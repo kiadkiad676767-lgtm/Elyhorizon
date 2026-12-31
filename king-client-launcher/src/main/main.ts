@@ -12,6 +12,7 @@ import { accountsState, addOffline, loginMicrosoft, removeAccount, selectAccount
 import { cosmeticModel, cosmeticsState, equip, news, redeem, removeCustomCape, uploadCape } from './cosmetics';
 import { runDevTest } from './devtest';
 import { gameState, getVersions, killGame, play, versionInfo } from './game';
+import { stopDiscordRpc } from './discord';
 import { panoramaImages } from './panorama';
 import { serverList } from './servers';
 import { checkForUpdates, installUpdate, startUpdater, updaterState } from './updater';
@@ -47,7 +48,13 @@ function createWindow(): void {
     show: false,
     backgroundColor: '#05080f',
     title: 'King Client',
-    icon: join(__dirname, '..', 'renderer', 'assets', 'icon.png'),
+    icon: join(
+      __dirname,
+      '..',
+      'renderer',
+      'assets',
+      process.platform === 'win32' ? 'icon.ico' : 'icon.png',
+    ),
     webPreferences: {
       preload: join(__dirname, '..', 'preload', 'preload.js'),
       contextIsolation: true,
@@ -220,7 +227,9 @@ function registerIpc(): void {
 
 
 
+app.setName('King Client');
 app.setAppUserModelId('com.kingclient.launcher');
+app.on('before-quit', stopDiscordRpc);
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {

@@ -99,20 +99,34 @@ interface AccountsFile {
   selectedId: string | null;
   /** Zufällige Kennung dieser Installation (Minecraft möchte eine "clientId"). */
   clientId: string;
-  /** One-time reset: clear accounts created by the older buggy versions. */
+  /** Keeps an offline cosmetics key if its local account is removed and added again. */
+  offlineWorkerKeys: Record<string, string>;
+  /** Legacy migration flag from builds that used to clear accounts on upgrade. */
   accountsResetDone?: boolean;
 }
 
-let accountsFile: AccountsFile = readJson<AccountsFile>('accounts.json', { accounts: [], selectedId: null, clientId: '', accountsResetDone: false });
+let accountsFile: AccountsFile = readJson<AccountsFile>('accounts.json', {
+  accounts: [],
+  selectedId: null,
+  clientId: '',
+  offlineWorkerKeys: {},
+});
 if (!accountsFile.clientId) {
   accountsFile.clientId = Buffer.from(randomUUID()).toString('base64');
 }
-// One-time reset: drop accounts created by the older buggy versions so the user starts fresh.
-if (!accountsFile.accountsResetDone) {
-  accountsFile.accounts = [];
-  accountsFile.selectedId = null;
-  accountsFile.accountsResetDone = true;
+if (
+  !accountsFile.offlineWorkerKeys ||
+  typeof accountsFile.offlineWorkerKeys !== 'object' ||
+  Array.isArray(accountsFile.offlineWorkerKeys)
+) {
+  accountsFile.offlineWorkerKeys = {};
 }
+for (const account of accountsFile.accounts) {
+  if (account.type === 'offline' && account.offlineWorkerKey) {
+    accountsFile.offlineWorkerKeys[account.name.toLowerCase()] ??= account.offlineWorkerKey;
+  }
+}
+delete accountsFile.accountsResetDone;
 writeJson('accounts.json', accountsFile);
 
 export function getAccountsFile(): AccountsFile {
@@ -123,6 +137,19 @@ export function saveAccountsFile(update: (file: AccountsFile) => void): Accounts
   update(accountsFile);
   writeJson('accounts.json', accountsFile);
   return accountsFile;
+}
+
+export function offlineWorkerKey(name: string): string | undefined {
+  return accountsFile.offlineWorkerKeys[name.toLowerCase()];
+}
+
+export function saveOfflineWorkerKey(accountId: string, key: string): void {
+  saveAccountsFile((file) => {
+    const account = file.accounts.find((candidate) => candidate.id === accountId && candidate.type === 'offline');
+    if (!account) throw new Error('Cannot save an offline cosmetics key for a missing account.');
+    account.offlineWorkerKey = key;
+    file.offlineWorkerKeys[account.name.toLowerCase()] = key;
+  });
 }
 
 /** Tokens werden mit dem Windows-Schlüsselspeicher verschlüsselt abgelegt. */

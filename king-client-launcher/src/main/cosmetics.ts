@@ -6,9 +6,23 @@ import { LocalizedError, translate, type Lang } from '../shared/i18n';
 import type { Cosmetic, CosmeticSlot, CosmeticsState, Equipment, NewsItem, Rarity } from '../shared/types';
 import { fetchJson, HttpError, postJson } from '../core/http';
 import { joinSession } from '../core/microsoft';
+import {
+  OfflineWorkerAuthError,
+  signInOfflineWorker,
+  type OfflineWorkerResponse,
+} from '../core/offlineWorkerAuth';
 import { deriveServerId } from '../core/workerAuth';
 import { selectedAccount, validMinecraftToken } from './accounts';
-import { apiUrl as api, DATA_DIR, getAccountsFile, getSettings, saveAccountsFile, type StoredAccount } from './store';
+import {
+  apiUrl as api,
+  DATA_DIR,
+  getAccountsFile,
+  getSettings,
+  offlineWorkerKey,
+  saveAccountsFile,
+  saveOfflineWorkerKey,
+  type StoredAccount,
+} from './store';
 
 const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) => translate(getSettings().language, key, params);
 const SLOTS: CosmeticSlot[] = ['head', 'back', 'aura', 'emote'];
@@ -226,29 +240,24 @@ export async function cosmeticsSession(account: StoredAccount): Promise<string> 
   let expiresIn: number;
   if (account.type === 'offline') {
     const fresh = getAccountsFile().accounts.find((a) => a.id === account.id) ?? account;
-    let savedKey = fresh.offlineWorkerKey;
-    let res: { session?: string; key?: string; expires_in?: number };
     try {
-      res = await postJson<{ session?: string; key?: string; expires_in?: number }>(
-        `${base}/v1/auth/offline`,
-        savedKey ? { name: fresh.name, key: savedKey } : { name: fresh.name },
+      const auth = await signInOfflineWorker(
+        fresh.name,
+        fresh.offlineWorkerKey ?? offlineWorkerKey(fresh.name),
+        (body) => postJson<OfflineWorkerResponse>(`${base}/v1/auth/offline`, body),
+        (workerKey) => saveOfflineWorkerKey(account.id, workerKey),
       );
+      token = auth.session;
+      expiresIn = auth.expiresIn;
     } catch (e) {
-      if (e instanceof HttpError && (e.status === 401 || e.status === 403)) {
+      if (
+        e instanceof OfflineWorkerAuthError ||
+        (e instanceof HttpError && [401, 403, 409].includes(e.status))
+      ) {
         throw new LocalizedError('error.offlineWorker');
       }
       throw e;
     }
-    if (!res.session) throw new LocalizedError('error.offlineWorker');
-    if (res.key && res.key !== savedKey) {
-      savedKey = res.key;
-      saveAccountsFile((file) => {
-        const target = file.accounts.find((a) => a.id === account.id);
-        if (target) target.offlineWorkerKey = res.key;
-      });
-    }
-    token = res.session;
-    expiresIn = res.expires_in ?? 3600;
   } else {
     const accessToken = await validMinecraftToken(account);
     const fresh = getAccountsFile().accounts.find((a) => a.id === account.id) ?? account;
