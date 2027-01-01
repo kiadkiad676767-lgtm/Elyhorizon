@@ -31,7 +31,7 @@ env:
 
 jobs:
   build:
-    if: github.repository == 'kiadkiad676767-lgtm/Elyhorizon'
+    if: github.repository == 'kiadkiad676767-lgtm/KingClient'
     runs-on: windows-latest
     timeout-minutes: 90
     outputs:
