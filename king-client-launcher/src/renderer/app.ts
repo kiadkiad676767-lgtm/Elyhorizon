@@ -118,6 +118,7 @@ let settings: Settings = {
   gameWidth: null,
   gameHeight: null,
   themeArtFile: null,
+  discordAppId: '',
 };
 let accounts: AccountsState = { accounts: [], selectedId: null, offlineAllowed: true };
 let game: GameState = { running: false };
