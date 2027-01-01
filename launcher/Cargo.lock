@@ -3253,6 +3253,7 @@ dependencies = [
  "glam",
  "gpui-fast",
  "gpui-fast-platform",
+ "hmac",
  "horizon-addresses",
  "horizon-cosmetics",
  "horizon-friends",

@@ -251,7 +251,7 @@ impl Client {
 }
 
 /// What the player is doing ([`Hooks::activity`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Activity {
     /// On the title screen or another menu outside a world.
@@ -260,6 +260,8 @@ pub enum Activity {
         play: Play,
         dimension: Dimension,
         mode: GameMode,
+        /// The signed-in player's name, shown alongside the activity in Discord Rich Presence.
+        name: String,
     },
 }
 
@@ -410,10 +412,11 @@ pub mod engine {
             return;
         }
         let mut last = ACTIVITY.lock().unwrap_or_else(|e| e.into_inner());
-        if last.replace(now) != Some(now) {
+        if last.as_ref() != Some(&now) {
+            let _ = last.replace(now.clone());
             drop(last);
             for h in hooks {
-                h.activity(now);
+                h.activity(now.clone());
             }
         }
     }
@@ -776,8 +779,9 @@ mod tests {
             play: Play::Singleplayer,
             dimension: Dimension::Nether,
             mode: GameMode::Creative,
+            name: "Alex".into(),
         };
-        for now in [Activity::Menus, Activity::Menus, world, world] {
+        for now in [Activity::Menus, Activity::Menus, world.clone(), world] {
             engine::activity(now);
         }
         // Every hook hears the end; the first plan registered is the one kept.
@@ -829,7 +833,7 @@ mod tests {
                 "published true",
                 "published false",
                 "Menus",
-                "World { play: Singleplayer, dimension: Nether, mode: Creative }",
+                "World { play: Singleplayer, dimension: Nether, mode: Creative, name: \"Alex\" }",
                 "ended lost",
                 "shutdown",
                 "frame 4"

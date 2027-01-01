@@ -6,6 +6,8 @@
 
 use super::*;
 
+use super::king_menus::KingAction;
+use super::king_menus::{king_options, king_values};
 use horizon_client::hud::{HudAtlas, HudBatch};
 use horizon_hooks::screens::{Canvas, Entry, Host, Key, OverlayScreen};
 use winit::event::{ElementState, MouseButton, WindowEvent};
@@ -142,12 +144,14 @@ impl Game<'_> {
             horizon_client::widgets::ScreenInfo::new(screen.id(), screen.title())
         });
         let entries = horizon_hooks::screens::Host::entries(self);
+        let cursor = self.cursor.input();
         let mut host = DrawHost {
+            game: self,
             entries,
             pending: None,
+            queued: Vec::new(),
             refresh_requested: false,
         };
-        let cursor = self.cursor.input();
         {
             let mut canvas = OverlayCanvas {
                 game: self,
@@ -157,10 +161,17 @@ impl Game<'_> {
             };
             screen.draw(&mut canvas, &mut host);
         }
-        if host.refresh_requested && host.pending.is_none() {
+        let queued = std::mem::take(&mut host.queued);
+        let pending = std::mem::take(&mut host.pending);
+        let refresh = host.refresh_requested;
+        drop(host);
+        if refresh && pending.is_none() {
             horizon_hooks::screens::Host::refresh(self);
         }
-        match host.pending {
+        for action in queued {
+            self.king_apply_action(action);
+        }
+        match pending {
             Some(None) => horizon_hooks::screens::Host::close(self),
             Some(Some(id)) => horizon_hooks::screens::Host::choose(self, &id),
             None => {}
@@ -168,13 +179,15 @@ impl Game<'_> {
     }
 }
 
-struct DrawHost {
+struct DrawHost<'a, 'g> {
+    game: &'a Game<'g>,
     entries: Vec<Entry>,
     pending: Option<Option<String>>,
+    queued: Vec<KingAction>,
     refresh_requested: bool,
 }
 
-impl Host for DrawHost {
+impl Host for DrawHost<'_, '_> {
     fn entries(&mut self) -> Vec<Entry> {
         self.entries.clone()
     }
@@ -189,6 +202,50 @@ impl Host for DrawHost {
 
     fn refresh(&mut self) {
         self.refresh_requested = true;
+    }
+
+    fn values(&self, id: &str) -> Option<Vec<usize>> {
+        king_values(&self.game.settings.extras.pvp, id)
+    }
+
+    fn options(&self, id: &str, row: usize) -> Option<Vec<String>> {
+        king_options(id, row)
+    }
+
+    fn set(&mut self, id: &str, row: usize, index: usize) {
+        self.queued.push(KingAction::Set {
+            id: id.into(),
+            row,
+            idx: index,
+        });
+    }
+
+    fn toggle(&mut self, id: &str, row: usize) {
+        self.queued.push(KingAction::Toggle { id: id.into(), row });
+    }
+
+    fn reset(&mut self, id: &str) {
+        self.queued.push(KingAction::Reset { id: id.into() });
+    }
+
+    fn edit_hud(&mut self, id: &str) -> bool {
+        super::king_menus::king_edit_hud(id)
+    }
+
+    fn set_enabled(&mut self, id: &str, on: bool) {
+        self.queued.push(KingAction::Enable { id: id.into(), on });
+    }
+
+    fn enabled(&self, id: &str) -> bool {
+        self.game.king_on(id)
+    }
+
+    fn account(&self) -> Option<String> {
+        Some(self.game.options.player_name())
+    }
+
+    fn notify(&mut self, id: String) {
+        self.queued.push(KingAction::Notify(id));
     }
 }
 

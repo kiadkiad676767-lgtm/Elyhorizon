@@ -2479,6 +2479,7 @@ dependencies = [
  "horizon-hooks",
  "horizon-items",
  "horizon-java-properties",
+ "horizon-king-menus",
  "horizon-mod-api",
  "horizon-mod-api-gen",
  "horizon-mod-api-macros",
@@ -3015,6 +3016,13 @@ dependencies = [
 [[package]]
 name = "horizon-java-properties"
 version = "0.1.0"
+
+[[package]]
+name = "horizon-king-menus"
+version = "0.1.0"
+dependencies = [
+ "horizon-hooks",
+]
 
 [[package]]
 name = "horizon-mcp"

@@ -8,7 +8,51 @@ use horizon_client::{
     options_ui::{Event, OptionsUi, Page},
     widgets::{Kind, Target},
 };
+use horizon_hooks::screens::Canvas;
 use winit::{event::KeyEvent, keyboard::ModifiersState};
+
+/// Draws the King Client start menu through `horizon_king_menus::title` on the menu's `HudBatch`.
+struct MenuCanvas<'a> {
+    batch: &'a mut HudBatch,
+    atlas: &'a HudAtlas,
+    cursor: (f32, f32),
+}
+
+impl Canvas for MenuCanvas<'_> {
+    fn size(&self) -> (f32, f32) {
+        (self.batch.width, self.batch.height)
+    }
+    fn cursor(&self) -> (f32, f32) {
+        self.cursor
+    }
+    fn quad(&mut self, points: [[f32; 2]; 4], argb: u32) {
+        self.batch.fill_quad(self.atlas, points, argb);
+    }
+    fn text(&mut self, x: f32, y: f32, text: &str, argb: u32, shadow: bool) {
+        self.batch.text(self.atlas, text, x, y, argb, shadow);
+    }
+    fn text_key(&mut self, x: f32, y: f32, key: &str, argb: u32, shadow: bool) {
+        self.batch.text_styled(
+            self.atlas,
+            &horizon_client::text::Text::translate(key, &[]),
+            x,
+            y,
+            argb,
+            shadow,
+        );
+    }
+    fn text_width(&self, text: &str) -> f32 {
+        HudBatch::text_width(self.atlas, text)
+    }
+    fn key_width(&self, key: &str) -> f32 {
+        HudBatch::text_width(self.atlas, &self.key_text(key))
+    }
+    fn key_text(&self, key: &str) -> String {
+        horizon_client::text::Text::translate(key, &[]).plain()
+    }
+    fn background(&mut self) {}
+    fn foreground(&mut self) {}
+}
 
 #[derive(Default)]
 pub(super) struct StartupMenu {
@@ -1370,6 +1414,43 @@ impl Loading {
                     );
                 }
             }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } if !self.menu.options_open
+                && self.menu.win.is_none()
+                && self.menu.pending.is_none()
+                && self
+                    .menu
+                    .title
+                    .as_ref()
+                    .is_some_and(|t| matches!(t.mode, horizon_client::title::Mode::Main)) =>
+            {
+                let batch = HudBatch::new(self.menu_size(), self.settings.gui_scale_inputs());
+                if let Some(hit) = horizon_king_menus::title::hit(
+                    (batch.width, batch.height),
+                    self.menu.cursor.input(),
+                ) {
+                    use horizon_king_menus::title::Action as KingAction;
+                    match hit {
+                        KingAction::Singleplayer => {
+                            if let Some(title) = &mut self.menu.title {
+                                title.enter_singleplayer();
+                            }
+                        }
+                        KingAction::Multiplayer => {
+                            if let Some(title) = &mut self.menu.title {
+                                title.open_server_list();
+                            }
+                        }
+                        KingAction::Options => self.menu_action(event_loop, Action::Options),
+                        KingAction::Quit => self.menu_action(event_loop, Action::Quit),
+                        KingAction::ModsAndCosmetics => self.menu_action(event_loop, Action::Mods),
+                    }
+                    self.save_menu_address();
+                }
+            }
             WindowEvent::MouseInput { state, button, .. } if self.menu.options_open => {
                 if state == ElementState::Pressed && self.menu.options.selected_key.is_some() {
                     self.menu.options.modifiers = glfw_modifiers(self.menu.modifiers);
@@ -1616,21 +1697,34 @@ impl Loading {
             for found in title.lan_found_narrations((batch.width, batch.height)) {
                 horizon_narrator::say_system_queued(&found.plain());
             }
-            let items = match &self.loaded {
-                Some(Ok(loaded)) => Some(&*loaded.pack.item_renderer),
-                _ => None,
-            };
             title.set_title_banner_mode(self.settings.extras.title_banner_mode);
-            title.draw_with_items(
-                &gui.atlas,
-                items,
-                batch,
-                self.menu.cursor.pixel(),
-                self.settings.file.bool("hideSplashTexts"),
-                self.settings.file.bool("hideServerAddress"),
-                &mut |_, _| {},
-                None, // A ClientHost is not available until the game takes over.
-            );
+            if matches!(title.mode, horizon_client::title::Mode::Main) {
+                let player = self
+                    .options
+                    .as_ref()
+                    .map_or_else(|| "Player".into(), |o| o.player_name());
+                let mut canvas = MenuCanvas {
+                    batch,
+                    atlas: &gui.atlas,
+                    cursor: self.menu.cursor.input(),
+                };
+                horizon_king_menus::title::draw(&mut canvas, &player);
+            } else {
+                let items = match &self.loaded {
+                    Some(Ok(loaded)) => Some(&*loaded.pack.item_renderer),
+                    _ => None,
+                };
+                title.draw_with_items(
+                    &gui.atlas,
+                    items,
+                    batch,
+                    self.menu.cursor.pixel(),
+                    self.settings.file.bool("hideSplashTexts"),
+                    self.settings.file.bool("hideServerAddress"),
+                    &mut |_, _| {},
+                    None, // A ClientHost is not available until the game takes over.
+                );
+            }
         }
         if let Some(focus) = self.menu.key_focus
             && self.menu.pending.is_none()

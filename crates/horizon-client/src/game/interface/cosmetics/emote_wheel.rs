@@ -212,11 +212,17 @@ impl Host for Game<'_> {
     }
 
     fn choose(&mut self, id: &str) {
+        if self.king_choose(id) {
+            return;
+        }
         self.close_overlay();
         self.play_emote(id);
     }
 
     fn entries(&mut self) -> Vec<Entry> {
+        if let Some(entries) = self.king_entries() {
+            return entries;
+        }
         let ids: Vec<String> = self
             .owned_emotes()
             .iter()

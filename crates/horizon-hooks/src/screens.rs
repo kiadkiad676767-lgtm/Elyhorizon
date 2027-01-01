@@ -31,6 +31,34 @@ pub trait Host {
     fn choose(&mut self, id: &str);
     fn entries(&mut self) -> Vec<Entry>;
     fn refresh(&mut self);
+    /// One value per row of a mod (cycles: the option index; toggles: 0/1), or `None` when the
+    /// mod has no settings to show.
+    fn values(&self, _id: &str) -> Option<Vec<usize>> {
+        None
+    }
+    /// The labels of one row's cycles, or `None` for a toggle.
+    fn options(&self, _id: &str, _row: usize) -> Option<Vec<String>> {
+        None
+    }
+    fn set(&mut self, _id: &str, _row: usize, _index: usize) {}
+    fn toggle(&mut self, _id: &str, _row: usize) {}
+    fn reset(&mut self, _id: &str) {}
+    /// True when the mod has its own HUD editor to open.
+    fn edit_hud(&mut self, _id: &str) -> bool {
+        false
+    }
+    /// Turn a mod on or off (the card switch), when the game can store it.
+    fn set_enabled(&mut self, _id: &str, _on: bool) {}
+    /// Whether a mod is on now, so the card shows the game's state and not a default.
+    fn enabled(&self, _id: &str) -> bool {
+        false
+    }
+    /// The account the screen belongs to, when the host knows it (the launcher account).
+    fn account(&self) -> Option<String> {
+        None
+    }
+    /// An action that must not close the screen (equip/unequip/redeem).
+    fn notify(&mut self, _id: String) {}
 }
 
 /// What an overlay screen draws with, in GUI pixels. Colours are `0xAARRGGBB`.

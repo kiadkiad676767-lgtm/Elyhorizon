@@ -8,6 +8,7 @@ members = [
     "crates/horizon-cosmetics",
     "crates/horizon-telemetry",
     "crates/horizon-hooks",
+    "crates/horizon-king-menus",
     "crates/horizon-mod-host",
     "crates/horizon-game",
     "crates/horizon-official",

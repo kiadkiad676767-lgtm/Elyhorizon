@@ -22,6 +22,9 @@ use std::sync::Arc;
 /// hooks (`connecting`, `joined`, `left`, `ended`: `horizon_client::reconnect`). Before the hooks
 /// are sealed.
 pub(crate) fn register() {
+    if let Err(e) = horizon_king_menus::register() {
+        log::error!("King menus: registered too late: {e}");
+    }
     if let Err(e) = super::cosmetics::register() {
         log::error!("Cosmetics: their hooks came too late: {e}");
     }

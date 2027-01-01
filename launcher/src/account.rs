@@ -14,6 +14,7 @@
 //! build time, or at run time to override it. Without one, sign-in says it is not configured.
 pub mod session;
 mod storage;
+pub mod offline;
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
