@@ -175,8 +175,21 @@ pub fn remove_in(data: &Path) -> io::Result<()> {
 }
 
 /// The program an entry starts: its `TryExec`, else the first word of its `Exec` (unquoted as
-/// [`quote`] writes it). None when the entry names neither.
+/// [`quote_exec`] writes it). None when the entry names neither.
 fn entry_target(entry: &str) -> Option<String> {
+    entry_target_with(entry, true)
+}
+
+fn entry_target_with(entry: &str, escaped: bool) -> Option<String> {
+    // Undo only the encoding we write. Legacy raw backslashes (including
+    // invalid key-value escapes) must not acquire unrelated escape meanings.
+    let decode = |value: &str| {
+        if escaped {
+            value.replace("\\\\", "\\")
+        } else {
+            value.to_owned()
+        }
+    };
     let mut in_main = false;
     let (mut exec, mut try_exec) = (None, None);
     for line in entry.lines().map(str::trim) {
@@ -191,7 +204,7 @@ fn entry_target(entry: &str) -> Option<String> {
         }
     }
     if let Some(program) = try_exec.filter(|p| !p.is_empty()) {
-        return Some(program.to_string());
+        return Some(decode(program));
     }
     let exec = exec?;
     let exec_arg = exec.strip_prefix(PERCENT_EXEC_PREFIX).unwrap_or(exec);
@@ -314,7 +327,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn exec_paths_are_quoted() {
         let entry = launcher_entry(Path::new("/home/a b/Horizon \"x\"/horizon-launcher"));
-        assert!(entry.contains("Exec=\"/home/a b/Horizon \\\"x\\\"/horizon-launcher\"\n"));
+        assert!(entry.contains(r#"Exec="/home/a b/Horizon \\"x\\"/horizon-launcher""#));
         assert!(entry.contains("TryExec=/home/a b/Horizon \"x\"/horizon-launcher\n"));
         assert!(entry.contains("Icon=horizon\n"));
 

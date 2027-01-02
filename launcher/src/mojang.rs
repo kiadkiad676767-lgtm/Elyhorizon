@@ -20,7 +20,7 @@ const OBJECTS: &str = "https://resources.download.minecraft.net";
 /// The index of Mojang's Java runtimes, the one the official launcher reads.
 const JAVA_RUNTIMES: &str = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
 
-/// Set to stop the download under way (the window's Cancel); cleared when a preparation starts.
+/// Java Edition downloads. Horizon preparations have their own cancellation flags.
 pub static CANCEL: AtomicBool = AtomicBool::new(false);
 /// The download under way: files done, of how many (0 when none runs).
 static DONE: AtomicUsize = AtomicUsize::new(0);
@@ -28,6 +28,10 @@ static TOTAL: AtomicUsize = AtomicUsize::new(0);
 
 /// How far the download under way is, files done of how many; none when none runs.
 pub fn progress() -> Option<(usize, usize)> {
+    #[cfg(target_os = "android")]
+    if let Some(done) = crate::android::progress() {
+        return Some((done, 1000));
+    }
     if let Some(p) = crate::downloads::current_progress() {
         return Some((
             p.completed as usize,

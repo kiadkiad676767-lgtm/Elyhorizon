@@ -31,6 +31,10 @@ impl OptionsUi {
     pub(super) fn shell_mut(&mut self) -> Option<&mut dyn shell::Hosted> {
         self.graphics.screen.output = self.output;
         self.shader.screen.rays = self.output.rays;
+        self.shader.screen.cacheable_shadows = self.output.cacheable_shadows;
+        self.extras.screen.glyphs = self.pad_glyphs;
+        self.added.screen.glyphs = self.pad_glyphs;
+        self.pvp.screen.in_world = self.in_world;
         match self.page() {
             Page::Extras => {
                 self.extras.screen.set_context(self.in_world, false);
@@ -74,8 +78,10 @@ impl OptionsUi {
             return;
         }
         // Every shell: the click may have changed the page.
-        let shells: [&mut dyn shell::Hosted; 7] = [
+        let shells: [&mut dyn shell::Hosted; 9] = [
             &mut self.extras,
+            &mut self.pvp,
+            &mut self.added,
             &mut self.graphics,
             &mut self.controller,
             &mut self.radial,
@@ -103,6 +109,17 @@ impl OptionsUi {
     pub fn set_controller_context(&mut self, context: crate::controller_ui::Context) {
         self.controller.screen.context = context;
     }
+    /// A refused pick remains selected so editing its files can recover it.
+    pub fn set_refused_shader_pack(&mut self, key: Option<(&str, &str)>) {
+        let refused = &mut self.shader.screen.refused;
+        if refused
+            .as_ref()
+            .map(|(id, file)| (id.as_str(), file.as_str()))
+            != key
+        {
+            *refused = key.map(|(id, file)| (id.to_owned(), file.to_owned()));
+        }
+    }
     /// Whether a shader pack is compiling in the background: the game sets it before each draw.
     pub fn set_shader_pack_loading(&mut self, loading: bool) {
         self.shader.screen.loading = loading;
@@ -122,7 +139,19 @@ impl OptionsUi {
         for output in outputs {
             match output {
                 shell::Output::Event(event) => events.push(event),
-                shell::Output::Bind(shell::Capture::Key(name)) => self.selected_key = Some(name),
+                shell::Output::Bind(shell::Capture::Key(name)) => {
+                    self.selected_key = Some(name);
+                    if name == super::pages::PAGE_KEY {
+                        let focused = match self.page() {
+                            Page::Extras => self.extras.focused_row(),
+                            Page::Added(_) => self.added.focused_row(),
+                            _ => None,
+                        };
+                        if let Some(crate::extras_ui::ExtraRow::Added(page, row)) = focused {
+                            self.selected_page_key = Some((page, row));
+                        }
+                    }
+                }
                 shell::Output::Bind(shell::Capture::Pad(action)) => {
                     self.selected_pad_action = Some(action)
                 }

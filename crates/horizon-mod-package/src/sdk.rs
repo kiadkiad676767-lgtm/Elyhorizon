@@ -454,8 +454,14 @@ impl fmt::Display for Refusal {
                 f,
                 "{INDEX} has package format {format}; this program reads format {PACKAGE_FORMAT}. Update it to use this SDK"
             ),
-            Self::Kind { asset, kind } => write!(f, "{asset}: unknown asset kind {kind:?}"),
-            Self::Codec { asset, codec } => write!(f, "{asset}: unknown codec {codec:?}"),
+            Self::Kind { asset, kind } => write!(
+                f,
+                "{asset}: unknown asset kind {kind:?}. Update this program to use this SDK"
+            ),
+            Self::Codec { asset, codec } => write!(
+                f,
+                "{asset}: unknown codec {codec:?}. Update this program to use this SDK"
+            ),
             Self::AssetName(asset) => write!(f, "{asset:?} is not a valid SDK asset name"),
             Self::Missing(assets) => write!(f, "missing SDK assets: {}", assets.join(", ")),
             Self::Unlisted(asset) => write!(f, "{asset} is not listed in {INDEX}"),
@@ -720,10 +726,12 @@ impl Index {
                 "none" => Codec::None,
                 "xz" => Codec::Xz,
                 _ => {
-                    return Err(Refusal::Codec {
-                        asset: name,
+                    let why = Refusal::Codec {
+                        asset: name.clone(),
                         codec: asset.codec,
-                    });
+                    };
+                    skipped_assets.insert(name, why);
+                    continue;
                 }
             };
             let entry = Asset {
@@ -821,6 +829,9 @@ impl Index {
             .filter(|name| !self.assets.contains_key(*name))
             .cloned()
             .collect();
+        if let Some(why) = missing.iter().find_map(|name| self.unreadable(name)) {
+            return Err(why.clone());
+        }
         if missing.is_empty() {
             Ok(names)
         } else {
@@ -862,8 +873,12 @@ impl Index {
     }
 
     /// Check a release folder: every listed asset is there and matches, and nothing else is
-    /// there but the index and its sums ([`BESIDE_ASSETS`]).
+    /// there but the index and its sums ([`BESIDE_ASSETS`]). An index with an asset this reader
+    /// can't read is refused: the whole folder can't be checked.
     pub fn verify_folder(&self, folder: &Path) -> Result<(), Refusal> {
+        if let Some(why) = self.skipped_assets.values().next() {
+            return Err(why.clone());
+        }
         let io = |error: std::io::Error| Refusal::Io(format!("{}: {error}", folder.display()));
         let mut present = Vec::new();
         for entry in std::fs::read_dir(folder).map_err(io)? {

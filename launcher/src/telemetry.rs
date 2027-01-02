@@ -10,7 +10,11 @@ use horizon_telemetry::scrub::Scrubber;
 use horizon_telemetry::upload::{self, Flush};
 use horizon_telemetry::{outbox, Choices, Consent, Item, Kind, Payload, Source};
 
-use crate::{account::Accounts, backend};
+use crate::{
+    account::Accounts,
+    backend,
+    i18n::{tr, trf},
+};
 
 /// How the data question and Settings open: the switches are off, the ping is on.
 pub const OPENING: &str = "These reports are off until you turn them on. The \"I'm playing\" ping is on until you turn it off.";
@@ -64,7 +68,7 @@ pub fn ping_only_if_allowed(cmd: &mut std::process::Command, allowed: bool) {
 
 /// How many play KNG Client now (exact), if the server says.
 pub fn playing_now() -> Option<u64> {
-    let endpoint = horizon_telemetry::endpoint()?;
+    let endpoint = horizon_telemetry::count_endpoint()?;
     horizon_telemetry::live::fetch(&endpoint)
         .ok()
         .map(|count| count.playing)
@@ -76,36 +80,6 @@ pub fn stats_url(website: &str) -> Option<String> {
     let site = website.trim().trim_end_matches('/');
     site.starts_with("https://")
         .then(|| format!("{site}/stats"))
-}
-
-/// Sends [`playing_now`] to the window as `Msg::Playing` now and every minute, on its own
-/// thread. Nothing at all when sending is turned off.
-pub fn watch_playing(tx: std::sync::mpsc::Sender<backend::Msg>) {
-    if horizon_telemetry::endpoint().is_none() {
-        return;
-    }
-    std::thread::spawn(move || {
-        while tx.send(backend::Msg::Playing(playing_now())).is_ok() {
-            std::thread::sleep(horizon_telemetry::live::INTERVAL);
-        }
-    });
-}
-
-/// The official server's address from links.json once read (`set_official_server`; empty: none),
-/// the built-in one until then.
-static OFFICIAL_SERVER: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
-
-/// The official server [`watch_official`] asks from now on: `Links::official_server`.
-pub fn set_official_server(address: &str) {
-    *OFFICIAL_SERVER.write().unwrap_or_else(|e| e.into_inner()) = Some(address.trim().to_owned());
-}
-
-fn official_server() -> String {
-    OFFICIAL_SERVER
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-        .unwrap_or_else(|| crate::server_list::OFFICIAL_ADDRESS.to_owned())
 }
 
 /// A server's players by its server-list status ping, as the game's Multiplayer list sends it
@@ -125,25 +99,6 @@ pub fn server_players(address: &str) -> Option<horizon_telemetry::server_status:
 /// or there is no official server.
 pub fn official_players(address: &str) -> Option<u64> {
     server_players(address).map(|players| players.online)
-}
-
-/// Sends [`official_players`] to the window as `Msg::OfficialPlayers` now and every minute, on
-/// its own thread. Nothing when `HORIZON_TELEMETRY_URL=off` (tests and automated runs) turns the
-/// live count off too.
-pub fn watch_official(tx: std::sync::mpsc::Sender<backend::Msg>) {
-    if horizon_telemetry::endpoint().is_none() {
-        return;
-    }
-    std::thread::spawn(move || {
-        while tx
-            .send(backend::Msg::OfficialPlayers(official_players(
-                &official_server(),
-            )))
-            .is_ok()
-        {
-            std::thread::sleep(horizon_telemetry::live::INTERVAL);
-        }
-    });
 }
 
 pub fn home() -> PathBuf {
@@ -307,6 +262,7 @@ pub fn preview() -> (String, String) {
         );
         return (what, upload::preview(&home));
     }
+    drop(held);
     let system = with_example_gpu(System::detect_in(Some(&home)));
     let examples = vec![
         Item::new(
@@ -369,6 +325,11 @@ pub fn with_example_gpu(mut system: System) -> System {
         scale: 1.0,
     });
     system
+}
+
+fn clear_waiting(home: &Path) -> Result<(), String> {
+    outbox::clear(home).map_err(|e| e.to_string())?;
+    clear_profile_outboxes(home).map_err(|e| e.to_string())
 }
 
 /// "Delete my data": the server deletes everything sent under this install's ID, the waiting
@@ -469,16 +430,26 @@ fn delete_my_data_in(
 /// Hides the player's account names and UUIDs and their worlds' folder names, besides what
 /// `Scrubber` finds on its own.
 pub fn scrubber() -> Scrubber {
+    scrubber_for_home(&home())
+}
+
+pub fn scrubber_for_home(game_home: &Path) -> Scrubber {
     let mut s = Scrubber::new();
     for account in Accounts::load().accounts {
         s = s.term(account.name).term(account.uuid);
     }
-    let saves = std::fs::read_dir(home().join("saves"))
+    let saves = std::fs::read_dir(game_home.join("saves"))
         .into_iter()
         .flatten()
         .flatten();
     for world in saves {
         s = s.term(world.file_name().to_string_lossy());
+    }
+    for address in crate::server_list::List::load(game_home).addresses() {
+        let host = bare_host(address.trim());
+        if !host.is_empty() {
+            s = with_host(s, host);
+        }
     }
     s
 }
@@ -712,11 +683,40 @@ pub fn submit(item: &Item) -> Result<String, String> {
     })
 }
 
-/// A benchmark report file (`docs/benchmark-report.md`), scrubbed, as an upload.
+/// `value` with every string in it scrubbed: keys and values alike are what leaves;
+/// numbers and structure are not text to scrub.
+fn scrub_json(value: &mut serde_json::Value, scrubber: &Scrubber) {
+    match value {
+        serde_json::Value::String(s) => *s = scrubber.scrub(s),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                scrub_json(item, scrubber);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for (key, mut value) in std::mem::take(map) {
+                scrub_json(&mut value, scrubber);
+                map.insert(scrubber.scrub(&key), value);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A benchmark report file (`docs/benchmark-report.md`), scrubbed, as an upload. The file is
+/// parsed as it is read and only the parsed report is kept: the raw text and a second, scrubbed
+/// copy of it are never held alongside the value built from them, which matters for the
+/// oversized or malformed files this path is handed (a report that passes validation is at
+/// most the kind's 128 KiB).
 pub fn benchmark_report(path: &Path) -> Result<Item, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let report: serde_json::Value = serde_json::from_str(&scrubber().scrub(&text))
+    benchmark_report_with(path, &scrubber())
+}
+
+fn benchmark_report_with(path: &Path, scrubber: &Scrubber) -> Result<Item, String> {
+    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut report: serde_json::Value = serde_json::from_reader(std::io::BufReader::new(file))
         .map_err(|e| format!("{}: not a JSON report ({e})", path.display()))?;
+    scrub_json(&mut report, scrubber);
     let item = Item::new(
         Source::Launcher,
         backend::VERSION,

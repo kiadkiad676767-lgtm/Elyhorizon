@@ -3,7 +3,7 @@
 //! Native code runs with the player's rights and is not sandboxed.
 use crate::backend;
 use crate::i18n::{tr, trf};
-use crate::instances::{self, Instance};
+use crate::instances::Instance;
 use crate::rust_toolchain::{self, Toolchain};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -11,19 +11,27 @@ use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 
 use horizon_platform::mod_package::dependencies;
 use horizon_platform::mod_package::mod_surface;
 
 mod api;
 mod api_route;
+mod approval;
+mod build_phases;
 mod planning;
 pub use planning::{routes, update_check, UpdateCheck};
 mod crates;
+mod culprit;
 mod diagnostics;
+mod installation;
 mod internals;
 mod internals_sync;
+mod library_record;
+mod metadata;
+mod pipeline;
+mod recovery;
+pub use recovery::Recovery;
 mod registry_compile;
 mod registry_generate;
 mod registry_inventory;
@@ -31,6 +39,12 @@ mod registry_lock;
 mod registry_plan;
 mod registry_runtime;
 mod registry_rustc;
+mod renames;
+mod runner;
+mod source_fetch;
+mod stopped;
+mod types;
+mod world_guard;
 pub use internals_sync::{pinned_catalog_with_modules, DiscoveryCatalog};
 pub mod fit;
 mod isolate;
@@ -38,14 +52,72 @@ mod mixins_patch;
 mod package;
 mod patch;
 mod picker;
+mod pipe;
 mod prebuilt;
 pub mod prepare_first;
 pub mod sdk_cache;
 
+use installation::install;
+pub(crate) use isolate::needing;
 pub use isolate::{LeftOut, Why};
+pub use metadata::{
+    about, base_for, bundles, digest, installed_mods, newer_than, registry_lock, revision_of,
+    stage_for_build, update_for, version_for, About, Bundle, INSTALLED, MISMATCH,
+};
+pub(crate) use metadata::{
+    about_in, bundle_in, checked_about, newest_installed, resource_dependent, resource_dependents,
+    stage_installed,
+};
+use metadata::{
+    across_targets, build_revision, clear_incoming, files, installed_incoming, is_revision,
+    mismatch, newest, scan_bundles, scan_with, source_digest, unlisted_mixins, version_by,
+    warn_legacy, MANIFEST,
+};
+#[cfg(test)]
+use metadata::{installed_files, NATIVE_MANIFEST};
 pub use picker::{Route, Routes};
+pub(crate) use pipeline::copy_base;
+pub use pipeline::{build, build_installed, build_server, build_then, playing, Switch};
+#[cfg(test)]
+use pipeline::{carried_over, export, isolated, BuildOptions, Built, BUILD_TURN, COMPILE_RETRIES};
+pub(crate) use prebuilt::RULES;
 pub use prebuilt::{compiling as compiling_mod, Refusal};
 pub use registry_inventory::Inventory as RegistryInventory;
+pub(crate) use runner::check_cancelled;
+pub use runner::{
+    append_log, arm_cancel, begin_log, cache_error, cancel, clear_log, compile_failed_mod,
+    deliver_once, failure, log_path, refused_mod, CANCELLED,
+};
+use runner::{
+    clean_up, lease, log_warning, logged, logged_then, mod_id_from_file, run,
+    run_checked_streaming, run_verbose, timed, write_verbose_block, Ran, CANCEL,
+};
+#[cfg(test)]
+use runner::{diagnostic, holding_cargo_home, run_checked_inner};
+pub(crate) use source_fetch::unpack_archive;
+pub use source_fetch::Operation;
+use source_fetch::{
+    apply, cargo, committed, copy_bundle, listed, lists, made_under, pinned_object,
+    prepare_mixins_source, read_lock, source, source_pin, source_until, stage_mixins, sync, tool,
+    unpack_object_until, PIN,
+};
+#[cfg(test)]
+use source_fetch::{unpack_archive_until, unpack_source};
+use stopped::Stopped;
+#[cfg(test)]
+pub(crate) use types::pe_machine;
+#[cfg(test)]
+use types::windows_build_platform;
+use types::{log_text, platform_for_game};
+pub use types::{
+    parse_cargo, Asked, AtStake, BackUp, Caller, Cargo, Diagnostics, Failed, Plan, Profile,
+    Progress, ServerExport, Stage, Step, Target,
+};
+use world_guard::{
+    check_mod_consents, guard_reused, guard_worlds, judge_all, live_content, refused,
+    refused_unless_stopped, trial_key,
+};
+pub use world_guard::{installed_build_grant, require_consent, trust_native_code};
 
 // Settings and logs are shared by native-build and diagnostics tests.
 #[cfg(test)]
@@ -60,255 +132,6 @@ pub const MIXINS_REV: &str = horizon_platform::mod_package::mixins_tool::REV;
 /// pinned source and never looks for the prebuilt one, so CI keeps that path proven.
 pub fn mixins_from_source(on: bool) {
     mixins_patch::FROM_SOURCE.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Native mods use the SDK's optimized compilation settings.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Default,
-    PartialEq,
-    Eq,
-    serde::Serialize,
-    serde::Deserialize,
-    clap::ValueEnum,
-)]
-#[serde(rename_all = "kebab-case")]
-pub enum Profile {
-    #[default]
-    Optimized,
-}
-impl Profile {
-    pub fn name(self) -> &'static str {
-        "optimized"
-    }
-    fn cargo(self) -> (&'static str, &'static [&'static str]) {
-        ("release", &[])
-    }
-}
-
-/// What a native build compiles: the game the player plays, or the headless engine a dedicated
-/// server runs (`horizon-engine`, docs/server.md). Both build the same source with the same
-/// mixins. The server uses `--no-default-features` (no audio or controllers), a separate cache,
-/// and a standalone runtime folder outside the managed versions.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Target {
-    /// The game: `horizon-client` as the release ships it.
-    #[default]
-    Client,
-    /// The headless engine: the same binary without the default features, installed and
-    /// exported as `horizon-engine`.
-    Server,
-}
-
-impl Target {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Client => "client",
-            Self::Server => "server",
-        }
-    }
-
-    fn directory(self, version: &str) -> PathBuf {
-        match self {
-            Self::Client => backend::version_dir(version),
-            Self::Server => root().join("server-builds").join(version),
-        }
-    }
-
-    /// The name the built binary is installed under: the game's own, the engine's
-    /// (`horizon-engine`, docs/server.md).
-    fn binary(self) -> String {
-        match self {
-            Self::Client => backend::CLIENT.into(),
-            Self::Server => format!("horizon-engine{}", std::env::consts::EXE_SUFFIX),
-        }
-    }
-}
-
-/// The platform the game's source will be compiled for. On Windows this follows the installed
-/// game's executable, not the PC's native architecture; the launcher must have a matching managed
-/// host toolchain before any compilation starts.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct BuildPlatform {
-    target: Option<&'static str>,
-    machine: Option<u16>,
-}
-
-impl BuildPlatform {
-    fn cache_key(self) -> Option<&'static str> {
-        match self.target {
-            // Rebuild rather than reuse a build published without its GNU runtime libraries.
-            Some(rust_toolchain::WINDOWS_X64_TARGET) => Some("windows-x64-gnu-runtime-v1"),
-            target => target,
-        }
-    }
-}
-
-fn platform_for_game(base: &str) -> Result<BuildPlatform, String> {
-    if std::env::consts::OS != "windows" {
-        return Ok(BuildPlatform::default());
-    }
-    let executable = backend::version_dir(base).join(backend::CLIENT);
-    let machine = pe_machine(&executable).map_err(|error| {
-        trf(
-            "Could not read {name}: {error}",
-            &[
-                ("name", &executable.display().to_string()),
-                ("error", &error),
-            ],
-        )
-    })?;
-    let selected_target = rust_toolchain::windows_target_for_machine(machine).ok_or_else(|| {
-        architecture_mismatch(&format!("PE machine 0x{machine:04x}"), "x64 or ARM64")
-    })?;
-    let Some(host) = rust_toolchain::host() else {
-        return Err(architecture_mismatch(
-            windows_architecture(selected_target),
-            std::env::consts::ARCH,
-        ));
-    };
-    windows_build_platform(machine, host.target)
-}
-
-fn windows_build_platform(machine: u16, host_target: &str) -> Result<BuildPlatform, String> {
-    let target = rust_toolchain::windows_target_for_machine(machine).ok_or_else(|| {
-        architecture_mismatch(&format!("PE machine 0x{machine:04x}"), "x64 or ARM64")
-    })?;
-    if rust_toolchain::windows_target_for_host(host_target, machine).is_none() {
-        return Err(architecture_mismatch(
-            windows_architecture(target),
-            windows_architecture(host_target),
-        ));
-    }
-    Ok(BuildPlatform {
-        target: Some(target),
-        machine: Some(machine),
-    })
-}
-
-fn architecture_mismatch(game: &str, toolchain: &str) -> String {
-    trf(
-        "Native mods require supported Windows architectures that match. Game: {game_arch}; build toolchain: {toolchain_arch}.",
-        &[("game_arch", game), ("toolchain_arch", toolchain)],
-    )
-}
-
-fn windows_architecture(target: &str) -> &'static str {
-    match target {
-        rust_toolchain::WINDOWS_X64_TARGET => "x64",
-        rust_toolchain::WINDOWS_ARM64_TARGET => "ARM64",
-        _ => unreachable!(),
-    }
-}
-
-/// Reads the COFF machine from a Windows PE executable after validating its two signatures.
-pub(crate) fn pe_machine(path: &Path) -> Result<u16, String> {
-    let mut file = fs::File::open(path).map_err(|error| error.to_string())?;
-    let mut dos = [0; 64];
-    file.read_exact(&mut dos)
-        .map_err(|error| error.to_string())?;
-    if &dos[..2] != b"MZ" {
-        return Err("missing DOS MZ signature".into());
-    }
-    let pe_offset = u32::from_le_bytes(dos[0x3c..0x40].try_into().unwrap()) as u64;
-    file.seek(SeekFrom::Start(pe_offset))
-        .map_err(|error| error.to_string())?;
-    let mut header = [0; 6];
-    file.read_exact(&mut header)
-        .map_err(|error| error.to_string())?;
-    if &header[..4] != b"PE\0\0" {
-        return Err("missing PE signature".into());
-    }
-    Ok(u16::from_le_bytes([header[4], header[5]]))
-}
-
-/// What a native build was made from, kept per profile in `native/built.json` after it compiled:
-/// what the next build is compared with to say what changed.
-/// What a build is going to do, said before it starts.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Plan {
-    /// The build already exists: nothing compiles.
-    UpToDate,
-    /// The mods compile against the prebuilt game (arismoko/horizon#589); the game doesn't compile.
-    Prebuilt,
-}
-
-impl Plan {
-    pub fn label(&self) -> String {
-        match self {
-            Self::UpToDate => tr("Up to date (no build needed)").into(),
-            Self::Prebuilt => tr("Prebuilt game: only the mods compile").into(),
-        }
-    }
-}
-
-/// What a cargo output line says about the compile.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Cargo {
-    /// `Compiling name vX`: a crate started.
-    Compiling(String),
-    /// Cargo's progress bar, `Building [===>   ] 12/430: names`: units done, and in all.
-    Progress(usize, usize),
-}
-
-/// `line` without terminal escape sequences (`ESC [ ... letter`).
-fn without_escapes(line: &str) -> String {
-    let mut plain = String::new();
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\x1b' {
-            if chars.peek() == Some(&'[') {
-                for d in chars.by_ref() {
-                    if d.is_ascii_alphabetic() {
-                        break;
-                    }
-                }
-            }
-        } else {
-            plain.push(c);
-        }
-    }
-    plain
-}
-
-/// Cargo's events in one line of its standard error. With `CARGO_TERM_PROGRESS_WHEN=always` the
-/// progress bar is redrawn with carriage returns, so a line holds several pieces.
-pub fn parse_cargo(line: &str) -> Vec<Cargo> {
-    let mut out = Vec::new();
-    for piece in without_escapes(line).split('\r') {
-        let piece = piece.trim();
-        if let Some(name) = piece.strip_prefix("Compiling ") {
-            out.push(Cargo::Compiling(
-                name.split_whitespace().next().unwrap_or(name).to_owned(),
-            ));
-        } else if let Some(bar) = piece.strip_prefix("Building [") {
-            let counts = bar.split_once("] ").map(|(_, rest)| rest).unwrap_or("");
-            let counts = counts.split(':').next().unwrap_or("");
-            if let Some((done, total)) = counts.split_once('/') {
-                if let (Ok(done), Ok(total)) = (done.trim().parse(), total.trim().parse()) {
-                    out.push(Cargo::Progress(done, total));
-                }
-            }
-        }
-    }
-    out
-}
-
-/// What of `line` the build log keeps: all of it but cargo's progress bar, whose redraws are
-/// separated by carriage returns and may be followed on the same line by a real message
-/// (`Building [=>] 3/9: a\r\x1b[Kerror[E0425]: ...`). None when nothing else is left.
-fn log_text(line: &str) -> Option<String> {
-    let kept: Vec<String> = without_escapes(line)
-        .split('\r')
-        .filter(|piece| {
-            let piece = piece.trim();
-            !piece.is_empty() && !piece.starts_with("Building [")
-        })
-        .map(str::to_owned)
-        .collect();
-    (!kept.is_empty()).then(|| kept.join("\n"))
 }
 
 /// Whether an installed version is a native-mods build.

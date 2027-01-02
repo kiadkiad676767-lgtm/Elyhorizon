@@ -19,7 +19,7 @@ use crate::{
     text::Text,
     ui,
 };
-use std::rc::Rc;
+use std::{borrow::Cow, sync::Arc};
 
 /// The screen's parts in GUI pixels. Down the left: the mark, the search
 /// field, the page list, and Undo and Done at the foot. On the right: the
@@ -72,6 +72,8 @@ struct ModuleMenuLayout {
     gap: f32,
     step: f32,
 }
+/// Between rows side by side on one line.
+const SLOT_GAP: f32 = 4.0;
 /// The lines of description a strip has unless its screen asks for more.
 const NOTE_LINES: usize = 2;
 /// The height of a line of description.
@@ -246,10 +248,31 @@ impl Columns {
         let x = self.list_x + self.list_w - style::INSET - style::CONTROL_W;
         (x, style::CONTROL_W)
     }
+    /// A slider's track: the control column on vanilla's surfaces, else short of its value, which
+    /// has the rest of the row's end.
+    pub(crate) fn slider(&self) -> (f32, f32) {
+        if style::vanilla_surfaces() {
+            return self.track();
+        }
+        let width = (self.list_w * 0.2).floor().clamp(48.0, 84.0);
+        let (x, w) = self.track();
+        let value = style::SLIDER_VALUE_W + style::SLIDER_VALUE_GAP;
+        (x + w - value - width, width)
+    }
     /// A slider's value for the pointer at `x`: the handle's middle follows it.
     pub(crate) fn slider_at(&self, x: f32) -> f32 {
-        let (tx, tw) = self.track();
-        ((x - tx - 5.0) / (tw - 10.0)).clamp(0.0, 1.0)
+        let (tx, tw) = self.slider();
+        ((x - tx - style::SLIDER_END) / (tw - 2.0 * style::SLIDER_END)).clamp(0.0, 1.0)
+    }
+    /// A press at `x` is on a slider's track, not on the row's name or the value beside it.
+    fn on_slider(&self, x: f32) -> bool {
+        let (tx, tw) = self.slider();
+        let end = if style::vanilla_surfaces() {
+            style::INSET
+        } else {
+            2.0
+        };
+        x >= tx && x < tx + tw + end
     }
     /// A row's whole width at `y`.
     pub(crate) fn row(&self, y: f32) -> [f32; 4] {
@@ -279,15 +302,24 @@ pub(crate) struct Line<P, S> {
     pub(crate) page: P,
     pub(crate) group: Option<(&'static str, f32)>,
     pub(crate) setting: Option<S>,
+    /// Shares the line of the row before it.
+    pub(crate) beside: bool,
+    /// A setting's height (`Row::h`).
+    row_h: f32,
 }
 impl<P, S> Line<P, S> {
     pub(crate) fn h(&self) -> f32 {
         match (&self.setting, self.group) {
-            (Some(_), _) => style::ROW,
+            (Some(_), _) => self.row_h,
             (None, Some(_)) => style::GROUP_ROW,
             (None, None) => style::PAGE_ROW,
         }
     }
+}
+
+/// The rule between two rows of a group; vanilla's surfaces have none.
+fn rule_h() -> f32 {
+    if style::vanilla_surfaces() { 0.0 } else { 1.0 }
 }
 
 /// Lays lines out from the top.
@@ -312,26 +344,42 @@ impl<P: Copy, S: Copy> Lines<P, S> {
             page,
             group: None,
             setting: None,
+            beside: false,
+            row_h: 0.0,
         });
         self.y += style::PAGE_ROW;
     }
-    /// A named group of rows.
-    pub(crate) fn group(&mut self, page: P, name: &'static str, rows: Vec<S>) {
+    /// A named group of rows, each with its height; `true` puts a row on the line of the one
+    /// before it, which is as high.
+    pub(crate) fn group(&mut self, page: P, name: &'static str, rows: Vec<(S, bool, f32)>) {
+        // A rule has a line of its own between two rows, so every row is as high.
+        let rule = rule_h();
+        let lines = rows.iter().filter(|(_, beside, _)| !beside);
+        let panel = lines.map(|(_, _, h)| h + rule).sum::<f32>() - rule;
         self.lines.push(Line {
             y: self.y,
             page,
-            group: Some((name, rows.len() as f32 * style::ROW)),
+            group: Some((name, panel)),
             setting: None,
+            beside: false,
+            row_h: 0.0,
         });
         self.y += style::GROUP_ROW;
-        for setting in rows {
+        for (i, (setting, beside, h)) in rows.into_iter().enumerate() {
+            if beside {
+                self.y -= h;
+            } else if i > 0 {
+                self.y += rule;
+            }
             self.lines.push(Line {
                 y: self.y,
                 page,
                 group: None,
                 setting: Some(setting),
+                beside,
+                row_h: h,
             });
-            self.y += style::ROW;
+            self.y += h;
         }
         self.y += style::GROUP_GAP;
     }

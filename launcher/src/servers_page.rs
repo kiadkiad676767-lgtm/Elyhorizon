@@ -12,6 +12,9 @@ use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
+mod actions;
+mod create_dialog;
+mod dashboard;
 #[path = "glass_server_dialog.rs"]
 mod glass_server_dialog;
 #[path = "glass_servers.rs"]
@@ -47,6 +50,14 @@ const POLL_LIST: Duration = Duration::from_secs(3);
 /// Lines of the server's log kept on the page.
 const CONSOLE_KEEP: usize = 1000;
 
+/// The Settings tab's fields for server.toml's `[launch]`, with their keys.
+const SERVER_LAUNCH: [(Field, &str); 4] = [
+    (Field::ServerBefore, "before"),
+    (Field::ServerWrapper, "wrapper"),
+    (Field::ServerAfter, "after"),
+    (Field::ServerEnv, "env"),
+];
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Field {
     Name,
@@ -56,6 +67,7 @@ pub(super) enum Field {
     AddPlayer,
     Motd,
     Port,
+    BackupPath,
     Token,
     Email,
     /// The instance dialog's (`instances_page.rs`).
@@ -75,6 +87,11 @@ pub(super) enum Field {
     Wrapper,
     LaunchEnv,
     PostExit,
+    /// A server's own commands around its game (Settings tab).
+    ServerBefore,
+    ServerWrapper,
+    ServerAfter,
+    ServerEnv,
     /// Home's memory row (`launch_page.rs`).
     MemoryLimit,
     DeleteServer,
@@ -117,6 +134,53 @@ const DIFFICULTIES: [(&str, &str); 4] = [
     ("normal", "Normal"),
     ("hard", "Hard"),
 ];
+
+/// Snapshot the target and log cursor when the UI schedules a refresh.
+enum ServerPoll {
+    Open { dir: PathBuf, seq: u64, since: u64 },
+    List(Vec<PathBuf>),
+}
+
+impl ServerPoll {
+    fn worker(events: Sender<Event>) -> Sender<Self> {
+        let (tx, rx) = channel::<Self>();
+        std::thread::spawn(move || {
+            for poll in rx {
+                if events.send(poll.run()).is_err() {
+                    break;
+                }
+            }
+        });
+        tx
+    }
+
+    fn run(self) -> Event {
+        match self {
+            Self::Open { dir, seq, since } => {
+                let api = servers::Api::open(&dir);
+                let status = api
+                    .as_ref()
+                    .and_then(|a| a.status())
+                    .unwrap_or_else(Status::stopped);
+                let logs = api.and_then(|a| a.logs(since));
+                Event::Polled {
+                    dir,
+                    seq,
+                    status: Box::new(status),
+                    logs,
+                }
+            }
+            Self::List(dirs) => Event::Statuses(
+                dirs.into_iter()
+                    .map(|dir| {
+                        let status = servers::status(&dir);
+                        (dir, status)
+                    })
+                    .collect(),
+            ),
+        }
+    }
+}
 
 /// What the background work reports.
 pub(super) enum Event {
@@ -178,6 +242,10 @@ pub(super) struct Create {
 /// What the sidebar shows of the Servers page: its list once the page has read it, and whether
 /// a server answers.
 impl Servers {
+    fn setup_busy(&self) -> bool {
+        self.busy.is_some() || self.creating
+    }
+
     pub(super) fn location_busy(&self) -> bool {
         self.busy.is_some()
             || self.creating
@@ -222,14 +290,21 @@ impl Servers {
     }
 }
 
+/// A player's face, and its picture at each size (and window scale) it was drawn at.
+struct Face {
+    pixels: Option<Vec<[u8; 4]>>,
+    images: HashMap<(u32, u32), std::sync::Arc<gpui::RenderImage>>,
+}
+
 pub(super) struct Servers {
     list: Vec<Entry>,
     loaded: bool,
     pub(super) open: Option<PathBuf>,
     tab: Tab,
-    statuses: HashMap<PathBuf, Status>,
+    pub(super) statuses: HashMap<PathBuf, Status>,
     /// Each listed server's game mode from its `server.toml`, read once while it is listed.
     modes: HashMap<PathBuf, Option<String>>,
+    poll_worker: Option<Sender<ServerPoll>>,
     polling: bool,
     polled: Option<Instant>,
     log: VecDeque<String>,
@@ -269,7 +344,7 @@ pub(super) struct Servers {
     /// A field whose value was refused, and why: shown under it until it's edited.
     invalid: Option<(Field, &'static str)>,
     copied: Option<Instant>,
-    faces: HashMap<String, Option<Vec<[u8; 4]>>>,
+    faces: HashMap<String, Face>,
     tx: Sender<Event>,
     rx: Receiver<Event>,
 }
@@ -284,6 +359,7 @@ impl Servers {
             tab: Tab::Overview,
             statuses: HashMap::new(),
             modes: HashMap::new(),
+            poll_worker: None,
             polling: false,
             polled: None,
             log: VecDeque::new(),
@@ -3409,6 +3485,7 @@ fn setting_name(key: &str) -> &str {
         "server.view_distance" => "view distance",
         "server.simulation_distance" => "simulation distance",
         "server.online_mode" => "account checks",
+        "backups.path" => "the backup folder",
         other => other,
     }
 }
@@ -3416,6 +3493,46 @@ fn setting_name(key: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn poll_worker_switches_targets_and_finishes_the_last_request_on_close() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("first");
+        let second = root.path().join("second");
+        let (events, rx) = channel();
+        let worker = ServerPoll::worker(events);
+        let timeout = Duration::from_secs(5);
+        worker.send(ServerPoll::List(vec![first.clone()])).unwrap();
+        let Event::Statuses(all) = rx.recv_timeout(timeout).unwrap() else {
+            panic!("expected server list");
+        };
+        assert_eq!(all, vec![(first, Status::stopped())]);
+
+        worker
+            .send(ServerPoll::Open {
+                dir: second.clone(),
+                seq: 7,
+                since: 42,
+            })
+            .unwrap();
+        drop(worker);
+        let Event::Polled {
+            dir,
+            seq,
+            status,
+            logs,
+        } = rx.recv_timeout(timeout).unwrap()
+        else {
+            panic!("expected open server");
+        };
+        assert_eq!((dir, seq), (second, 7));
+        assert_eq!(*status, Status::stopped());
+        assert_eq!(logs, None);
+        assert!(matches!(
+            rx.recv_timeout(timeout),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        ));
+    }
 
     #[cfg(unix)]
     #[test]

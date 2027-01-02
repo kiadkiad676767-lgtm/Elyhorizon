@@ -127,8 +127,6 @@ impl Launcher {
             .overflow_hidden()
             .px(px(16.))
             .py(px(8.))
-            .border_t_1()
-            .border_color(white(0.1))
             .child(ping);
         let foot = div()
             .flex()
@@ -137,8 +135,6 @@ impl Launcher {
             .gap(px(12.))
             .px(px(28.))
             .py(px(18.))
-            .border_t_1()
-            .border_color(white(0.1))
             .child(
                 div()
                     .flex()
@@ -192,6 +188,7 @@ impl Launcher {
             .child(body)
             .child(ping)
             .child(foot);
+        let card = crate::a11y::dialog("welcome-card", card, tr("Make Horizon yours"));
         div()
             .id("welcome")
             .absolute()
