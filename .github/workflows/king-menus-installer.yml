@@ -2,6 +2,16 @@ name: King Client UI Windows installer
 
 on:
   workflow_dispatch:
+  push:
+    branches: [king-menus]
+    paths:
+      - '.github/workflows/king-menus-installer.yml'
+      - Cargo.toml
+      - Cargo.lock
+      - launcher/**
+      - crates/**
+      - third_party/**
+      - packaging/windows/**
 
 permissions:
   contents: read
