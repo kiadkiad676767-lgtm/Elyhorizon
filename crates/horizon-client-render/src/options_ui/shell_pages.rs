@@ -18,7 +18,8 @@ impl OptionsUi {
     pub(super) fn shell(&self) -> Option<&dyn shell::Hosted> {
         match self.page() {
             Page::Extras => Some(&self.extras),
-            Page::KingModules => Some(&self.extras),
+            Page::Pvp => Some(&self.pvp),
+            Page::Added(_) => Some(&self.added),
             page if Self::graphics_page(page).is_some() => Some(&self.graphics),
             Page::ControllerRadial => Some(&self.radial),
             Page::ControllerRadialPick => Some(&self.radial_pick),
@@ -36,13 +37,11 @@ impl OptionsUi {
         self.added.screen.glyphs = self.pad_glyphs;
         self.pvp.screen.in_world = self.in_world;
         match self.page() {
-            Page::Extras => {
-                self.extras.screen.set_context(self.in_world, false);
-                Some(&mut self.extras)
-            }
-            Page::KingModules => {
-                self.extras.screen.set_context(self.in_world, true);
-                Some(&mut self.extras)
+            Page::Extras => Some(&mut self.extras),
+            Page::Pvp => Some(&mut self.pvp),
+            Page::Added(i) => {
+                self.added.screen.page = i;
+                Some(&mut self.added)
             }
             page if Self::graphics_page(page).is_some() => Some(&mut self.graphics),
             Page::ControllerRadial => Some(&mut self.radial),

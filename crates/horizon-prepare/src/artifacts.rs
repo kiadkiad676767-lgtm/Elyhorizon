@@ -1,5 +1,5 @@
 //! The player's own game files: the pinned version JSON, client jar and libraries from their
-//! Minecraft Java launcher install, and the server jar they downloaded, each checked against
+//! official launcher or ATLauncher install, and the server jar they downloaded, each checked against
 //! research-lock.json before it is copied to `.local/minecraft/<version>` (tools/lab.py's
 //! `prepare`, which the Python preparer ran first), then checked again on every run
 //! (tools/test_rust_parity.py's `verify_artifacts`).
@@ -1262,7 +1262,6 @@ pub fn import(
     minecraft: Option<&Path>,
     inputs: &Inputs,
     server_jar: Option<&Path>,
-    client_as_server: bool,
     log: Log,
 ) -> Result<(), String> {
     let files = game_files(minecraft, &lock.version).with(inputs, &lock.version);
@@ -1299,16 +1298,17 @@ pub fn import(
         &files.hint(&lock.version),
         log,
     )?;
-    // The pinned client jar contains every server class, so it can stand in for the server-side
-    // exporters when the user has not installed a separate server jar.
+    // Prism Launcher never downloads the server jar. Its client jar contains every server class
+    // (and Prism's libraries are a superset of the server bundle's), so the client jar is the
+    // server side of exporters and the data generator instead.
     let (server, server_libraries, server_from_client) =
-        match import_server(lock, server_jar, files.prism.is_some() || client_as_server)? {
+        match import_server(lock, server_jar, files.prism.is_some())? {
             Some(server) => {
                 let (game, libraries) = unpack_server(server, &lock.directory, id)?;
                 (game, libraries, false)
             }
             None => {
-                log("No server jar selected: using the pinned client jar for the server side");
+                log("Prism has no server jar: using its client jar for the server side");
                 (client.clone(), client_libraries.clone(), true)
             }
         };
@@ -1739,17 +1739,6 @@ mod tests {
     }
 
     #[test]
-    fn client_jar_can_stand_in_for_an_uninstalled_server_jar() {
-        let fixture = Imports::new();
-        let lock = Lock::read(&fixture.target).unwrap();
-
-        assert!(import_server(&lock, None, true).unwrap().is_none());
-        assert!(import_server(&lock, None, false)
-            .unwrap_err()
-            .contains("No 9.9 server jar"));
-    }
-
-    #[test]
     #[ignore = "daily"]
     fn imported_files_are_reused_without_the_official_install() {
         let fixture = Imports::new();
@@ -2087,7 +2076,6 @@ mod tests {
                 Some(&prism),
                 &Inputs::default(),
                 Some(&server),
-                false,
                 &|_| {},
             )
         };
@@ -2214,7 +2202,7 @@ mod tests {
             prism.join("libraries/com/mojang/minecraft/9.9/minecraft-9.9-client.jar")
         );
 
-        import(&fixture.target, &lock, None, &inputs, None, false, &|_| {}).unwrap();
+        import(&fixture.target, &lock, None, &inputs, None, &|_| {}).unwrap();
         let found = verify(&lock).unwrap();
         assert!(found.manifest_from_prism);
         assert!(found.server_from_client);
@@ -2307,7 +2295,6 @@ mod tests {
                 Some(dir),
                 &Inputs::default(),
                 Some(&server),
-                false,
                 &|_| {},
             )
         };
@@ -2384,7 +2371,6 @@ mod tests {
                 Some(&empty),
                 inputs,
                 Some(&server),
-                false,
                 &|_| {},
             )
         };
@@ -2421,7 +2407,6 @@ mod tests {
             Some(&empty),
             &Inputs::default(),
             None,
-            false,
             &|_| {},
         )
         .unwrap_err();

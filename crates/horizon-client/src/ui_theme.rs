@@ -748,10 +748,9 @@ impl<'a> Ui<'a> {
 
 // ---- the boot screen ----
 
-/// The boot screen's palette on the pure black: a gold wordmark and dimmed
-/// console lines (the theme's ink is for light pages).
-const BOOT_TEXT: u32 = color::hex(0xD7AE49, 255);
-const BOOT_LOG: u32 = color::hex(0x9BA1A6, 255);
+/// The ice blue the boot wordmark's letters glow in while they decode, before
+/// they cool to white over a grey tagline (`0x9BA1A6`).
+const BOOT_GLOW: u32 = 0x5AB4FF;
 
 /// When the first boot frame was drawn: the animation's clock.
 static BOOT_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -902,22 +901,93 @@ fn draw_boot_at(atlas: &HudAtlas, batch: &mut HudBatch, t: f32) {
     let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
     let (size, small, block) = boot_wordmark_sizes(&ui);
     let top = (ui.h - block) / 2.0;
-    ui.text_centered(
-        Face::SemiBold,
-        size,
-        ui.w / 2.0,
-        top,
-        BOOT_TEXT,
-        &crate::lang::get("king.client.name"),
-    );
-    ui.text_centered(
-        Face::Mono,
-        small,
-        ui.w / 2.0,
-        top + size * 1.45 + small * 0.6,
-        BOOT_LOG,
-        "Rust based minecraft client",
-    );
+    let word = "Horizon";
+    let left = (ui.w - ui.measure(Face::SemiBold, size, word)) / 2.0;
+    let d = ui.density;
+    let fill = |ui: &mut Ui, x: f32, y: f32, w: f32, h: f32, c: u32| {
+        ui.raw_fill(x * d, y * d, (x + w) * d, (y + h) * d, c)
+    };
+    // Sparks drifting up around the wordmark while it decodes.
+    let sparks = 1.0 - smooth(1.2, 2.0, t);
+    if sparks > 0.0 {
+        for k in 0..18u32 {
+            let x = ui.w / 2.0 + (noise(k, 1) - 0.5) * size * 5.0;
+            let y = top + size * 0.7 + (noise(k, 2) - 0.5) * size * 1.6 - t * size * 0.25;
+            let twinkle = 0.5 + 0.5 * (t * 9.0 + noise(k, 3) * 6.3).sin();
+            let a = sparks * smooth(0.1, 0.4, t) * twinkle;
+            let s = size * 0.035 * (1.0 + noise(k, 4));
+            fill(&mut ui, x, y, s, s, alpha(BOOT_GLOW, a * 0.9));
+        }
+    }
+    for (i, ch) in word.char_indices() {
+        let x = left + ui.measure(Face::SemiBold, size, &word[..i]);
+        let w = ui.measure(Face::SemiBold, size, &word[i..i + ch.len_utf8()]);
+        let n = i as u32;
+        let shows = 0.08 * n as f32;
+        let locks = 0.55 + 0.11 * n as f32;
+        if t < shows {
+            continue;
+        }
+        if t < locks {
+            // Scrambling: a few glowing blocks inside the letter's cell,
+            // reshuffled every 70 ms.
+            let step = (t / 0.07) as u32;
+            let (cy, ch_h) = (top + size * 0.38, size * 0.74);
+            for b in 0..3u32 {
+                let seed = n * 97 + step * 13 + b;
+                let bw = w * (0.3 + 0.5 * noise(seed, 5));
+                let bh = ch_h * (0.25 + 0.45 * noise(seed, 6));
+                let bx = x + (w - bw) * noise(seed, 7);
+                let by = cy + (ch_h - bh) * noise(seed, 8);
+                fill(
+                    &mut ui,
+                    bx - 1.5,
+                    by - 1.5,
+                    bw + 3.0,
+                    bh + 3.0,
+                    alpha(BOOT_GLOW, 0.25),
+                );
+                fill(
+                    &mut ui,
+                    bx,
+                    by,
+                    bw,
+                    bh,
+                    alpha(mix(BOOT_GLOW, 0xFFFFFF, 0.3), 0.95),
+                );
+            }
+            continue;
+        }
+        // Locked: the letter glows blue, then cools to white.
+        let cool = smooth(locks, locks + 0.7, t);
+        let glow = 1.0 - cool;
+        if glow > 0.0 {
+            for (dx, dy) in [(-2.0, 0.0), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
+                let c = alpha(BOOT_GLOW, 0.35 * glow);
+                ui.text(
+                    Face::SemiBold,
+                    size,
+                    x + dx,
+                    top + dy,
+                    c,
+                    &word[i..i + ch.len_utf8()],
+                );
+            }
+        }
+        let c = color::hex(mix(BOOT_GLOW, 0xFFFFFF, 0.35 + 0.65 * cool), 255);
+        ui.text(Face::SemiBold, size, x, top, c, &word[i..i + ch.len_utf8()]);
+    }
+    let tag = smooth(1.3, 1.9, t);
+    if tag > 0.0 {
+        ui.text_centered(
+            Face::Mono,
+            small,
+            ui.w / 2.0,
+            top + size * 1.45 + small * 0.6,
+            alpha(mix(BOOT_GLOW, 0x9BA1A6, tag), tag),
+            "Rust based minecraft client",
+        );
+    }
     ui.finish();
 }
 

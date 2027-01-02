@@ -2771,6 +2771,16 @@ pub fn fits_with_game<'a>(
     target: &Surface,
     game: &BTreeMap<String, String>,
 ) -> Fit {
+    fits_batch([entries], target, game).pop().unwrap()
+}
+
+/// Compare independent packages against one index. Keep routing and diagnostics local to
+/// each package so references into one untrusted table never outlive that table.
+pub fn fits_batch<'a>(
+    tables: impl IntoIterator<Item = impl IntoIterator<Item = &'a Entry>>,
+    target: &Surface,
+    game: &BTreeMap<String, String>,
+) -> Vec<Fit> {
     let hashes: BTreeMap<&str, &str> = target.entries().collect();
     let types: BTreeMap<&str, &Type> = target.types.iter().map(|t| (t.id.as_str(), t)).collect();
     let versions: BTreeMap<&str, u64> = target
@@ -2794,37 +2804,25 @@ pub fn fits_with_game<'a>(
     // What each trait a member is reached from leads to in the target, along references built
     // once: a table's `reached_from` strings are many and its own, the surface's size is not.
     let refs = target.refs(true);
-    let mut leads: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-    let mut misfits = Vec::new();
-    for entry in &entries {
-        let id = entry.id.as_str();
-        let mut misfit = |change| {
-            misfits.push(Misfit {
-                id: entry.id.clone(),
-                change,
-            })
-        };
-        if is_game_code_id(id) {
-            match game.get(id) {
-                None => misfit(Change::Removed),
-                Some(hash) if hash != &entry.hash => misfit(Change::Changed),
-                Some(_) => {}
-            }
-            continue;
-        }
-        let Some(hash) = hashes.get(id) else {
-            misfit(Change::Removed);
-            continue;
-        };
-        if *hash != entry.hash {
-            misfit(Change::Changed);
-        }
-        for path in &entry.paths {
-            if !public_paths
-                .get(id)
-                .is_some_and(|paths| paths.contains(path))
-            {
-                misfit(Change::Path(path.clone()));
+    let mut results = Vec::new();
+    for entries in tables {
+        let mut leads: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+        let mut misfits = Vec::new();
+        for entry in entries {
+            let id = entry.id.as_str();
+            let mut misfit = |change| {
+                misfits.push(Misfit {
+                    id: entry.id.clone(),
+                    change,
+                })
+            };
+            if is_game_code_id(id) {
+                match game.get(id) {
+                    None => misfit(Change::Removed),
+                    Some(hash) if hash != &entry.hash => misfit(Change::Changed),
+                    Some(_) => {}
+                }
+                continue;
             }
             let Some(hash) = hashes.get(id) else {
                 misfit(Change::Removed);
