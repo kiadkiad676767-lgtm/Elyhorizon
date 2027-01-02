@@ -5,6 +5,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT="${1:-$ROOT/out}"
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
 TARGET="${HORIZON_WINDOWS_TARGET:-x86_64-pc-windows-msvc}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 STAGE="$OUT/stage"
@@ -20,5 +22,5 @@ cargo build --profile fast -p horizon-game --target "$TARGET"
 cp "$CARGO_TARGET_DIR/$TARGET/fast/horizon-client.exe" "$STAGE/"
 
 echo "==> packaging"
-( cd "$OUT" && makensis -V2 -DSRC="$STAGE" "$ROOT/packaging/windows/installer.nsi" )
+( cd "$OUT" && makensis -V2 -DSRC="$STAGE" -DOUTFILE="$OUT/King-Client-0.6.32-test.4-Setup.exe" "$ROOT/packaging/windows/installer.nsi" )
 ls -l "$OUT/King-Client-0.6.32-test.4-Setup.exe"

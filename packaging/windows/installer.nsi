@@ -5,10 +5,15 @@
 !define DIR "$LOCALAPPDATA\King Client"
 !define LAUNCHER "horizon-launcher.exe"
 !define CLIENT "horizon-client.exe"
+!ifndef SRC
 !define SRC "."
+!endif
+!ifndef OUTFILE
+!define OUTFILE "King-Client-0.6.32-test.4-Setup.exe"
+!endif
 
 Name "${LABEL} ${VERSION}"
-OutFile "King-Client-0.6.32-test.4-Setup.exe"
+OutFile "${OUTFILE}"
 RequestExecutionLevel user
 Unicode true
 InstallDir "${DIR}"
@@ -35,7 +40,7 @@ Section "Install" SecMain
   CreateShortcut "$SMPROGRAMS\${LABEL}\${LABEL}.lnk" "${DIR}\${LAUNCHER}"
   CreateShortcut "$SMPROGRAMS\${LABEL}\Game.lnk" "${DIR}\${CLIENT}"
 
-  WriteUninstaller "$DIR\uninstall.exe"
+  WriteUninstaller "${DIR}\uninstall.exe"
 SectionEnd
 
 Section "Uninstall"
@@ -44,9 +49,9 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${LABEL}\${LABEL}.lnk"
   Delete "$SMPROGRAMS\${LABEL}\Game.lnk"
   RMDir /r "$SMPROGRAMS\${LABEL}"
-  Delete "$DIR\${LAUNCHER}"
-  Delete "$DIR\${CLIENT}"
-  Delete "$DIR\uninstall.exe"
+  Delete "${DIR}\${LAUNCHER}"
+  Delete "${DIR}\${CLIENT}"
+  Delete "${DIR}\uninstall.exe"
   RMDir /r "${DIR}"
   DeleteRegKey HKCU "Software\King Client"
 SectionEnd

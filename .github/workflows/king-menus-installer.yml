@@ -67,15 +67,15 @@ jobs:
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
           Copy-Item 'target/x86_64-pc-windows-msvc/fast/horizon-launcher.exe' $stage
           Copy-Item 'target/x86_64-pc-windows-msvc/fast/horizon-client.exe' $stage
+          $setup = Join-Path $out 'King-Client-0.6.32-test.4-Setup.exe'
           Push-Location $out
           try {
-            & $makensis -V2 "-DSRC=$stage" (Join-Path $env:GITHUB_WORKSPACE 'packaging/windows/installer.nsi')
+            & $makensis -V2 "-DSRC=$stage" "-DOUTFILE=$setup" (Join-Path $env:GITHUB_WORKSPACE 'packaging/windows/installer.nsi')
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Pop-Location
           }
 
-          $setup = Join-Path $out 'King-Client-0.6.32-test.4-Setup.exe'
           if (!(Test-Path $setup)) { throw "Installer was not created: $setup" }
           $installDir = Join-Path $env:LOCALAPPDATA 'King Client'
           $install = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
