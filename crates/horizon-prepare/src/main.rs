@@ -15,7 +15,7 @@ const VERSION: &str = match option_env!("HORIZON_VERSION") {
 const HELP: &str = "\
 horizon-prepare: prepare Horizon's resources from your own Minecraft Java Edition
 
-Usage: horizon-prepare [--prepare] [--server-jar PATH] [--client-as-server] [--minecraft-dir PATH] [--prism-dir PATH] [--root PATH] [--output PATH]
+Usage: horizon-prepare [--prepare] [--server-jar PATH] [--minecraft-dir PATH] [--prism-dir PATH] [--root PATH] [--output PATH]
                        [--version-json PATH] [--client-jar PATH] [--libraries-dir PATH] [--assets-dir PATH]
                        [--java-home PATH] [--complete] [--progress json]
        horizon-prepare --check [--root PATH] [--output PATH]
@@ -32,9 +32,8 @@ Usage: horizon-prepare [--prepare] [--server-jar PATH] [--client-as-server] [--m
   --prepare             Import the pinned game files from your own copy first
   --server-jar PATH     The pinned server jar you downloaded yourself
                         (default: HORIZON_SERVER_JAR, or the copy imported before)
-  --client-as-server    Use the installed client jar when no server jar is supplied
-  --minecraft-dir PATH  A Minecraft Java launcher game directory with your installed copy
-                        (default: HORIZON_MINECRAFT_DIR, or the default launcher folder)
+  --minecraft-dir PATH  The official launcher's game directory with your installed copy
+                        (default: HORIZON_MINECRAFT_DIR, or the launcher's own)
   --prism-dir PATH      A Prism Launcher or MultiMC root, or one of its instances, to read as is:
                         its rewritten version JSON, Maven libraries, assets and components. No
                         server jar is downloaded: its client jar stands in for the server side
@@ -67,9 +66,8 @@ Usage: horizon-prepare [--prepare] [--server-jar PATH] [--client-as-server] [--m
   --launch-api          Print what this preparer supports as JSON (the Launch API's version, the
                         pinned Minecraft and Java, the resources' layout, the options) and exit 0
 
-Needs the pinned Minecraft files already installed in the selected launcher folder. It does not
-download Minecraft. Java of the version research-lock.json pins is also required; a JDK is needed
-when the release has no matching compiled exporter bundle.
+Needs Minecraft played once from the official launcher, and Java of the version
+research-lock.json pins. Releases use a runtime; development or changed exporters need a JDK.
 compile-exporters builds and validates a release bundle from the already imported pinned jars.
 The resources go to <root>/.local/horizon-client/<version>, or --output; pass that to
 horizon-client --resources. Exit codes: 0 done, 1 failed (or --check found gaps), 2 a refused
@@ -109,7 +107,6 @@ fn main() -> ExitCode {
     let mut options = horizon_prepare::Options {
         root: PathBuf::new(),
         import: false,
-        client_as_server: false,
         minecraft_dir: None,
         server_jar: None,
         java_home: None,
@@ -159,7 +156,7 @@ fn main() -> ExitCode {
             }
         };
         let parsed = match flag.as_str() {
-            "--prepare" | "--server-jar" | "--client-as-server" | "--check" if assets.is_some() => {
+            "--prepare" | "--server-jar" | "--check" if assets.is_some() => {
                 Err(format!("{flag} is for preparing, not for asset copying"))
             }
             "--prepare" if inline.is_none() => {
@@ -167,10 +164,6 @@ fn main() -> ExitCode {
                 Ok(())
             }
             "--server-jar" => value("--server-jar").map(|v| options.server_jar = Some(v)),
-            "--client-as-server" if inline.is_none() => {
-                options.client_as_server = true;
-                Ok(())
-            }
             "--minecraft-dir" => value("--minecraft-dir").map(|v| options.minecraft_dir = Some(v)),
             "--prism-dir" => value("--prism-dir").map(|v| options.inputs.prism_dir = Some(v)),
             "--version-json" => {
@@ -223,15 +216,23 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    if options.client_as_server && !options.import {
-        eprintln!("horizon-prepare: error: --client-as-server requires --prepare");
-        return ExitCode::from(2);
-    }
-    let Some(root) = root.or_else(default_root) else {
-        eprintln!(
-            "horizon-prepare: error: no research-lock.json beside this program or above the current folder; pass --root"
-        );
-        return ExitCode::from(2);
+    // A subcommand missing its flags refused the command line (exit 2), before any work.
+    let command = assets.as_deref().and_then(|a| a.to_str());
+    let missing = match command {
+        Some("pack-facts") if resources.is_none() || out.is_none() => {
+            Some("pack-facts needs --resources DIR and --out FILE")
+        }
+        Some("assemble")
+            if facts_archive.is_none()
+                || options.inputs.client_jar.is_none()
+                || asset_index.is_none()
+                || options.output.is_none() =>
+        {
+            Some(
+                "assemble needs --facts FILE, --client-jar JAR, --asset-index FILE and --output DIR",
+            )
+        }
+        _ => None,
     };
     if let Some(message) = missing {
         eprintln!("horizon-prepare: error: {message}");
@@ -264,9 +265,9 @@ fn main() -> ExitCode {
         };
     }
     if check {
-        if options.import || options.server_jar.is_some() || options.client_as_server {
+        if options.import || options.server_jar.is_some() {
             eprintln!(
-                "horizon-prepare: error: --check prepares nothing; leave out --prepare, --server-jar, and --client-as-server"
+                "horizon-prepare: error: --check prepares nothing; leave out --prepare and --server-jar"
             );
             return ExitCode::from(2);
         }

@@ -110,10 +110,8 @@ pub struct Options {
     pub root: PathBuf,
     /// Import the pinned game files from the player's own copy first (`--prepare`).
     pub import: bool,
-    /// Use the installed client jar as the server-side exporter input if no server jar is supplied.
-    pub client_as_server: bool,
-    /// The player's Minecraft Java game directory (`--minecraft-dir`, else HORIZON_MINECRAFT_DIR,
-    /// else the default launcher folder).
+    /// The official launcher's game directory (`--minecraft-dir`, else HORIZON_MINECRAFT_DIR,
+    /// else the launcher's own).
     pub minecraft_dir: Option<PathBuf>,
     /// The pinned server jar the player downloaded (`--server-jar`, else HORIZON_SERVER_JAR).
     pub server_jar: Option<PathBuf>,
@@ -667,27 +665,15 @@ fn prepare_impl(
     compile_only: bool,
 ) -> Result<PathBuf, String> {
     let started = Instant::now();
-    // A launcher passes both as absolute paths: they are used as given, so the folder named in
-    // a message is the one written to. Only a relative one (a shell in a checkout) is resolved.
-    let root = if options.root.is_absolute() {
-        options.root.clone()
-    } else {
-        std::path::absolute(&options.root)
-            .map_err(|e| format!("{}: {e}", options.root.display()))?
-    };
-    let root = &root;
+    let root = &std::path::absolute(&options.root)
+        .map_err(|e| format!("{}: {e}", options.root.display()))?;
     let lock = artifacts::Lock::read(root)?;
-    // The steps up to the first export copy and hash hundreds of megabytes and print nothing of
-    // their own: a line before each one names where a preparation that its launcher saw die went.
-    log(&format!("Pinned Minecraft {}", lock.version));
     // Java first: nothing below can finish without it, and the player should hear it at once.
     let mut homes: Vec<PathBuf> = options.java_home.iter().cloned().collect();
     homes.extend(java::minecraft_runtimes(
         &artifacts::game_files(options.minecraft_dir.as_deref(), &lock.version).runtimes,
     ));
-    log("Looking for Java");
     let jdk = java::find_runtime(lock.java_major, &homes)?;
-    log(&format!("Found Java at {}", jdk.home().display()));
     // The import and the exporters' scratch files.
     let _local_lock = hold_lock(&root.join(".local"), log)?;
     let reused = if options.import {
@@ -699,17 +685,12 @@ fn prepare_impl(
         Some(checked) => checked,
         None => {
             if options.import {
-                log(&format!(
-                    "Importing the pinned game files from {}",
-                    artifacts::minecraft_dir(options.minecraft_dir.as_deref()).display()
-                ));
                 artifacts::import(
                     root,
                     &lock,
                     options.minecraft_dir.as_deref(),
                     &options.inputs,
                     options.server_jar.as_deref(),
-                    options.client_as_server,
                     log,
                 )?;
             }
@@ -721,11 +702,7 @@ fn prepare_impl(
     let local = root.join(".local");
     let resources = match &options.output {
         Some(output) => {
-            if output.is_absolute() {
-                output.clone()
-            } else {
-                std::path::absolute(output).map_err(|e| format!("{}: {e}", output.display()))?
-            }
+            std::path::absolute(output).map_err(|e| format!("{}: {e}", output.display()))?
         }
         None => resources_dir(root, &lock.version, None),
     };

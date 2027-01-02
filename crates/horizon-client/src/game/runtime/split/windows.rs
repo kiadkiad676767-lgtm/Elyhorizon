@@ -481,11 +481,16 @@ impl<'a> Split<'a> {
             1 if self.surfaces.len() == 1 => String::new(),
             n => format!(" - {}", window_name(n)),
         };
-        if self.players() > 1 && !who.is_empty() {
-            format!("King Client{name} · {}", who.join(", "))
+        let who = if self.players() > 1 {
+            who.join(", ")
         } else {
-            format!("King Client{name}")
-        }
+            String::new()
+        };
+        surface_title(
+            &crate::game::native_window_icon::window_title(),
+            &name,
+            &who,
+        )
     }
 
     /// The windows the players' screens need: the game's (hidden while nobody plays on it), one
@@ -549,7 +554,7 @@ impl<'a> Split<'a> {
                 // Its own title for a moment: `above_menu_bar` finds it by it.
                 Some((at, size)) => {
                     let attributes = attributes
-                        .with_title(format!("King Client {key}"))
+                        .with_title(format!("Horizon {key}"))
                         .with_decorations(false)
                         .with_position(at)
                         .with_inner_size(size);
@@ -577,7 +582,7 @@ impl<'a> Split<'a> {
                             }
                         }
                     }
-                    .with_title("King Client")
+                    .with_title("Horizon")
                 }
             };
             let made = event_loop
@@ -597,7 +602,7 @@ impl<'a> Split<'a> {
                 let _ = window.request_inner_size(size);
                 window.set_outer_position(at);
                 #[cfg(target_os = "macos")]
-                above_menu_bar(&format!("King Client {key}"));
+                above_menu_bar(&format!("Horizon {key}"));
             }
             match made {
                 Ok((window, compositor)) => {
