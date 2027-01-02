@@ -1,9 +1,16 @@
 //! What King Client's menus (`horizon_king_menus`) ask of the game: the HUD widgets' state,
 //! switching them, and moving between the screens.
 
+#[path = "king_menus/art.rs"]
+mod art;
+#[path = "king_menus/ui.rs"]
+mod ui;
+
 use super::*;
-use horizon_hooks::screens::{Entry, OverlayScreen};
+use horizon_hooks::screens::{Entry, Host, Key, OverlayScreen};
 use horizon_king_menus::{MENU, MODS, MODS_ID, WARDROBE, data::MODS as LIST};
+use mod_api::{DrawContext, GuiVertex};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 impl Game<'_> {
     fn king_widget(&mut self, id: &str) -> Option<&mut bool> {
@@ -29,7 +36,7 @@ impl Game<'_> {
     /// Whether a mod is on, read from the PvP settings.
     pub(in crate::game) fn king_on(&self, id: &str) -> bool {
         let pvp = &self.settings.extras.pvp;
-        if id == "crosshair" {
+        return if id == "crosshair" {
             let c = &pvp.crosshair;
             c.shape != horizon_client_render::pvp::Shape::Cross
                 || c.size != 7
@@ -68,12 +75,424 @@ impl Game<'_> {
                         || pvp.tweaks.time.is_some()
                         || pvp.tweaks.weather.is_some()
                 }
-                "zoom" => true,
                 _ => false,
+            }
+        };
+    }
+}
+
+struct V3State {
+    ui: ui::Ui,
+    account_initialized: bool,
+    selected_account_from_file: bool,
+    window: (f32, f32),
+}
+
+static V3_STATE: OnceLock<Mutex<V3State>> = OnceLock::new();
+
+fn v3_state() -> MutexGuard<'static, V3State> {
+    V3_STATE
+        .get_or_init(|| Mutex::new(load_v3_state()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+fn valid_offline_name(name: &str) -> bool {
+    (3..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn game_file(name: &str) -> Option<std::path::PathBuf> {
+    match std::env::current_dir() {
+        Ok(dir) => Some(dir.join(name)),
+        Err(error) => {
+            log::warn!("King Client: could not locate the game directory: {error}");
+            None
+        }
+    }
+}
+
+fn read_game_file(name: &str) -> Option<String> {
+    let path = game_file(name)?;
+    match std::fs::read_to_string(&path) {
+        Ok(contents) => Some(contents),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            log::warn!("King Client: could not read {}: {error}", path.display());
+            None
+        }
+    }
+}
+
+fn write_game_file(name: &str, contents: &str) {
+    if let Some(path) = game_file(name)
+        && let Err(error) = std::fs::write(&path, contents)
+    {
+        log::warn!("King Client: could not write {}: {error}", path.display());
+    }
+}
+
+fn load_v3_state() -> V3State {
+    let mut state = ui::Ui::new();
+    state.screen = ui::Screen::Menu;
+
+    if let Some(contents) = read_game_file("king_client.cfg") {
+        for line in contents.lines() {
+            if let Some(value) = line.strip_prefix("view ") {
+                state.view = value.parse().unwrap_or(0).min(2);
+            } else if let Some(value) = line.strip_prefix("accent ") {
+                state.accent = value.parse().unwrap_or(0).min(ui::ACCENTS.len() - 1);
+            } else if let Some(value) = line.strip_prefix("background ") {
+                state.background_id = value.parse().unwrap_or(0).min(ui::BACKGROUNDS.len() - 1);
             }
         }
     }
 
+    let accounts: Vec<String> = read_game_file("king_accounts.txt")
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|name| valid_offline_name(name))
+        .map(str::to_owned)
+        .fold(Vec::new(), |mut names, name| {
+            if names.len() < 6 && !names.iter().any(|old| old.eq_ignore_ascii_case(&name)) {
+                names.push(name);
+            }
+            names
+        });
+    state.accounts = accounts;
+    let selected = read_game_file("king_account.txt")
+        .map(|name| name.trim().to_owned())
+        .filter(|name| valid_offline_name(name));
+    let selected_account_from_file = selected.is_some();
+    if let Some(name) = selected {
+        if !state
+            .accounts
+            .iter()
+            .any(|account| account.eq_ignore_ascii_case(&name))
+            && state.accounts.len() < 6
+        {
+            state.accounts.push(name.clone());
+        }
+        state.account = state
+            .accounts
+            .iter()
+            .position(|account| account.eq_ignore_ascii_case(&name))
+            .unwrap_or(0);
+    }
+    if state.accounts.is_empty() {
+        state.accounts.push("Steve".into());
+    }
+
+    V3State {
+        ui: state,
+        account_initialized: false,
+        selected_account_from_file,
+        window: (ui::W, ui::H),
+    }
+}
+
+fn save_v3_config(state: &ui::Ui) {
+    write_game_file(
+        "king_client.cfg",
+        &format!(
+            "view {}\naccent {}\nbackground {}\n",
+            state.view, state.accent, state.background_id
+        ),
+    );
+}
+
+fn save_v3_account(state: &ui::Ui, name: &str) {
+    write_game_file("king_account.txt", &format!("{name}\n"));
+    write_game_file(
+        "king_accounts.txt",
+        &format!("{}\n", state.accounts.join("\n")),
+    );
+}
+
+fn sync_v3_from_host(state: &mut V3State, host: &dyn Host) {
+    if !state.account_initialized {
+        if let Some(name) = host.account().filter(|name| valid_offline_name(name)) {
+            if !state.selected_account_from_file {
+                if !state
+                    .ui
+                    .accounts
+                    .iter()
+                    .any(|account| account.eq_ignore_ascii_case(&name))
+                    && state.ui.accounts.len() < 6
+                {
+                    state.ui.accounts.push(name.clone());
+                }
+                if let Some(index) = state
+                    .ui
+                    .accounts
+                    .iter()
+                    .position(|account| account.eq_ignore_ascii_case(&name))
+                {
+                    state.ui.account = index;
+                }
+            }
+        }
+        state.account_initialized = true;
+    }
+
+    for (i, model) in LIST.iter().enumerate() {
+        state.ui.enabled[i] = host.enabled(model.id);
+        if let Some(values) = host.values(model.id) {
+            for (saved, current) in state.ui.values[i].iter_mut().zip(values) {
+                *saved = current;
+            }
+        }
+    }
+
+    if let Some(wardrobe) = host.wardrobe() {
+        state.ui.items = wardrobe
+            .items
+            .iter()
+            .map(|item| ui::Item {
+                id: item.id.clone(),
+                name: item.name.clone(),
+                slot: item.slot.clone(),
+                locked: !item.owned,
+                note: if item.owned {
+                    "Owned".into()
+                } else {
+                    item.unlock.clone()
+                },
+            })
+            .collect();
+        state.ui.equipped = wardrobe
+            .items
+            .iter()
+            .filter(|item| item.equipped)
+            .map(|item| item.id.clone())
+            .collect();
+    } else if state.ui.items.is_empty() {
+        state.ui.items = [
+            ("King Crest", "back"),
+            ("Ice", "back"),
+            ("Ramadan", "back"),
+            ("Galaxy", "back"),
+            ("Fire", "back"),
+            ("Royal Cape", "back"),
+            ("Tarboosh", "head"),
+            ("Headphones", "head"),
+            ("Fire Crown", "head"),
+            ("Ice Crown", "head"),
+            ("Royal Crown", "head"),
+            ("Gold Aura", "aura"),
+            ("Royal Wave", "emote"),
+            ("King Bow", "emote"),
+        ]
+        .into_iter()
+        .map(|(name, slot)| ui::Item {
+            id: name.to_lowercase().replace(' ', "_"),
+            name: name.into(),
+            slot: slot.into(),
+            locked: true,
+            note: "Sign in to load wardrobe".into(),
+        })
+        .collect();
+        state.ui.equipped.clear();
+    }
+}
+
+fn apply_v3_changes(
+    before_enabled: &[bool],
+    before_values: &[Vec<usize>],
+    state: &ui::Ui,
+    host: &mut dyn Host,
+) {
+    for (i, model) in LIST.iter().enumerate() {
+        if before_enabled.get(i) != state.enabled.get(i) {
+            host.set_enabled(model.id, state.enabled[i]);
+        }
+        for (row, (&before, &after)) in before_values[i].iter().zip(&state.values[i]).enumerate() {
+            if before != after {
+                host.set(model.id, row, after);
+            }
+        }
+    }
+}
+
+struct V3Painter<'a> {
+    draw: &'a mut dyn DrawContext,
+    scale: f32,
+    offset: [f32; 2],
+    clipped: bool,
+}
+
+impl V3Painter<'_> {
+    fn at(&self, point: [f32; 2]) -> [f32; 2] {
+        [
+            self.offset[0] + point[0] * self.scale,
+            self.offset[1] + point[1] * self.scale,
+        ]
+    }
+
+    fn pop_clip(&mut self) {
+        if self.clipped {
+            self.clipped = false;
+            if let Err(error) = self.draw.pop_clip() {
+                log::warn!("King Client: could not close UI clip: {error:?}");
+            }
+        }
+    }
+}
+
+impl ui::Painter for V3Painter<'_> {
+    fn triangles(&mut self, triangles: &[[ui::Vertex; 3]]) {
+        let translated: Vec<[GuiVertex; 3]> = triangles
+            .iter()
+            .map(|triangle| {
+                triangle.map(|(position, argb)| GuiVertex {
+                    pos: self.at(position),
+                    argb,
+                })
+            })
+            .collect();
+        self.draw.triangles(&translated);
+    }
+
+    fn text(&mut self, x: f32, y: f32, text: &str, argb: u32, size: f32, centered: bool) {
+        let scale = size * self.scale / 10.0;
+        let [mut x, y] = self.at([x, y]);
+        if centered {
+            x -= self.draw.text_width(text) * scale / 2.0;
+        }
+        self.draw
+            .text_scaled(text, [x, y - 4.0 * scale], argb, false, scale);
+    }
+
+    fn clip(&mut self, rect: Option<ui::Rect>) {
+        self.pop_clip();
+        if let Some(rect) = rect {
+            let [x, y] = self.at([rect.x, rect.y]);
+            self.clipped =
+                match self
+                    .draw
+                    .push_clip([x, y, rect.w * self.scale, rect.h * self.scale])
+                {
+                    Ok(()) => true,
+                    Err(error) => {
+                        log::warn!("King Client: could not open UI clip: {error:?}");
+                        false
+                    }
+                };
+        }
+    }
+}
+
+impl Drop for V3Painter<'_> {
+    fn drop(&mut self) {
+        self.pop_clip();
+    }
+}
+
+pub(super) fn draw_v3(draw: &mut dyn DrawContext, cursor: (f32, f32), host: &mut dyn Host) {
+    let mut state = v3_state();
+    sync_v3_from_host(&mut state, host);
+    let [width, height] = draw.size();
+    state.window = (width, height);
+    let (scale, offset) = ui_fit(width, height);
+    if !scale.is_finite() || scale <= 0.0 {
+        return;
+    }
+    draw.fill(
+        [0.0, 0.0, width, height],
+        ui::BACKGROUNDS[state.ui.background_id % ui::BACKGROUNDS.len()].1,
+    );
+    let mut painter = V3Painter {
+        draw,
+        scale,
+        offset,
+        clipped: false,
+    };
+    state.ui.draw(
+        &mut painter,
+        (
+            (cursor.0 - offset[0]) / scale,
+            (cursor.1 - offset[1]) / scale,
+        ),
+    );
+}
+
+fn ui_fit(width: f32, height: f32) -> (f32, [f32; 2]) {
+    let scale = (width / ui::W).min(height / ui::H);
+    (
+        scale,
+        [
+            (width - ui::W * scale) / 2.0,
+            (height - ui::H * scale) / 2.0,
+        ],
+    )
+}
+
+pub(super) fn open_v3() {
+    v3_state().ui.screen = ui::Screen::Menu;
+}
+
+pub(super) fn key_v3(key: Key, host: &mut dyn Host) {
+    let mut state = v3_state();
+    match key {
+        Key::Trigger => host.close(),
+        Key::Escape if state.ui.screen != ui::Screen::Menu => {
+            state.ui.screen = ui::Screen::Menu;
+        }
+        Key::Escape => host.close(),
+        Key::Digit(_) => {}
+    }
+}
+
+pub(super) fn click_v3(cursor: (f32, f32), host: &mut dyn Host) {
+    let mut state = v3_state();
+    let (scale, offset) = ui_fit(state.window.0, state.window.1);
+    if !scale.is_finite() || scale <= 0.0 {
+        return;
+    }
+    sync_v3_from_host(&mut state, host);
+    let before_enabled = state.ui.enabled.clone();
+    let before_values = state.ui.values.clone();
+    let event = state.ui.click(
+        (cursor.0 - offset[0]) / scale,
+        (cursor.1 - offset[1]) / scale,
+    );
+    apply_v3_changes(&before_enabled, &before_values, &state.ui, host);
+    if let Some(event) = event {
+        match event {
+            ui::Event::Changed => save_v3_config(&state.ui),
+            ui::Event::Account(name) => save_v3_account(&state.ui, &name),
+            ui::Event::Equip(id) => {
+                if let Some(item) = state.ui.items.iter().find(|item| item.id == id) {
+                    if !item.locked {
+                        host.wear(&item.slot, Some(&id));
+                    }
+                }
+            }
+            ui::Event::Unequip(id) => {
+                if let Some(item) = state.ui.items.iter().find(|item| item.id == id) {
+                    host.wear(&item.slot, None);
+                }
+            }
+            ui::Event::Close => host.close(),
+            ui::Event::EditHud => host.choose("open:hud_editor"),
+            ui::Event::RedeemCode => host.notify("redeem".into()),
+            ui::Event::Singleplayer
+            | ui::Event::Multiplayer
+            | ui::Event::Options
+            | ui::Event::Quit => {}
+        }
+    }
+}
+
+pub(super) fn scroll_v3(down: bool) {
+    v3_state().ui.scroll(down);
+}
+
+pub(super) fn type_v3(character: char) {
+    v3_state().ui.typed(character);
+}
+
+impl Game<'_> {
     /// The mods screen's cards, or `None` when another screen is asking.
     pub(in crate::game) fn king_entries(&mut self) -> Option<Vec<Entry>> {
         if self.screen != Screen::Overlay(MODS_ID) {
@@ -132,7 +551,7 @@ impl Game<'_> {
 // list and the game cannot disagree.
 
 use horizon_client_render::pvp::Corner;
-use horizon_client_render::pvp::{Colour, Crosshair, Hud};
+use horizon_client_render::pvp::{Colour, Crosshair, Hud, Shape};
 
 pub(in crate::game) enum KingAction {
     Set { id: String, row: usize, idx: usize },
@@ -143,8 +562,6 @@ pub(in crate::game) enum KingAction {
 }
 
 const CORNERS: [&str; 4] = ["Top left", "Top right", "Bottom left", "Bottom right"];
-const OPACITIES: [&str; 5] = ["0%", "25%", "47%", "75%", "100%"];
-const TEXTS: [&str; 5] = ["White", "Gold", "Red", "Green", "Aqua"];
 const CROSS_SIZES: [&str; 5] = ["3", "5", "7", "9", "11"];
 const HIT_STRENGTHS: [&str; 5] = ["0%", "15%", "30%", "50%", "75%"];
 const OUTLINE_OPACITIES: [&str; 4] = ["20%", "40%", "70%", "100%"];
@@ -225,26 +642,6 @@ fn hud_set_bool(hud: &mut Hud, id: &str, on: bool) -> bool {
         _ => return false,
     }
     true
-}
-
-fn text_colour(t: &str) -> Colour {
-    match t {
-        "Gold" => Colour::Yellow,
-        "Red" => Colour::Red,
-        "Green" => Colour::Green,
-        "Aqua" => Colour::Cyan,
-        _ => Colour::White,
-    }
-}
-
-fn text_name(c: Colour) -> &'static str {
-    match c {
-        Colour::Yellow => "Gold",
-        Colour::Red => "Red",
-        Colour::Green => "Green",
-        Colour::Cyan => "Aqua",
-        _ => "White",
-    }
 }
 
 fn opacity_index(options: &[&str], v: u8) -> usize {
@@ -392,22 +789,14 @@ pub(in crate::game) fn king_values(
             pvp.tweaks.clear_water as usize,
             pvp.tweaks.clear_lava as usize,
         ]),
-        _ => hud_bool(&pvp.hud, id).map(|on| {
-            let mut v = vec![
-                corner_index(hud_corner(&pvp.hud, id).unwrap_or(Corner::TopLeft)),
-                pvp.hud.background as usize,
-                opacity_index(&OPACITIES, pvp.hud.opacity),
-                TEXTS
-                    .iter()
-                    .position(|t| *t == text_name(pvp.hud.text))
-                    .unwrap_or(0),
-                pvp.hud.shadow as usize,
-            ];
+        _ => hud_bool(&pvp.hud, id).map(|_| {
+            let mut v = vec![corner_index(
+                hud_corner(&pvp.hud, id).unwrap_or(Corner::TopLeft),
+            )];
             if id == "armour" {
                 v.push(pvp.hud.armour_percent as usize);
                 v.push((pvp.hud.armour_gap / 2) as usize);
             }
-            let _ = on;
             v
         }),
     }
@@ -445,8 +834,7 @@ pub(in crate::game) fn king_options(id: &str, row: usize) -> Option<Vec<String>>
         ("worldview", 0) => return some(&["World's", "Day", "Sunset", "Night"]),
         ("worldview", 1) => return some(&["World's", "Clear", "Rain"]),
         (_, 0) if hud => return some(&CORNERS),
-        (_, 2) if hud => return some(&OPACITIES),
-        (_, 3) if hud => return some(&TEXTS),
+        ("armour", 2) => return some(&["0", "1", "2", "3", "4"]),
         _ => {}
     }
     None
@@ -577,26 +965,12 @@ pub(in crate::game) fn king_apply(
             _ => pvp.tweaks.clear_lava = idx % 2 == 1,
         },
         _ => {
-            // HUD widget
+            // HUD widget: only its own rows (position, and armour's two extra rows).
             let is_armour = id == "armour";
             match row {
-                0 => {
-                    if let Some(c) = hud_corner(&mut pvp.hud, id) {
-                        let _ = c;
-                    }
-                    set_corner(&mut pvp.hud, id, corner_at(idx));
-                }
-                1 => pvp.hud.background = idx % 2 == 1,
-                2 => {
-                    pvp.hud.opacity = OPACITIES[idx % 5]
-                        .trim_end_matches('%')
-                        .parse()
-                        .unwrap_or(0)
-                }
-                3 => pvp.hud.text = text_colour(TEXTS[idx % 5]),
-                4 => pvp.hud.shadow = idx % 2 == 1,
-                5 if is_armour => pvp.hud.armour_percent = idx % 2 == 1,
-                6 if is_armour => pvp.hud.armour_gap = (idx % 5) as u8 * 2,
+                0 => set_corner(&mut pvp.hud, id, corner_at(idx)),
+                1 if is_armour => pvp.hud.armour_percent = idx % 2 == 1,
+                2 if is_armour => pvp.hud.armour_gap = (idx % 5) as u8 * 2,
                 _ => {}
             }
         }
@@ -643,6 +1017,19 @@ pub(in crate::game) fn king_set_enabled(
         return;
     }
     match id {
+        "crosshair" => {
+            if on {
+                if !pvp.crosshair.changed() {
+                    pvp.crosshair = Crosshair {
+                        shape: Shape::T,
+                        outline: true,
+                        ..Crosshair::default()
+                    };
+                }
+            } else {
+                pvp.crosshair = Crosshair::default();
+            }
+        }
         "hitboxes" => {
             pvp.hitboxes.eye_line = on;
             pvp.hitboxes.look_line = on;
@@ -667,9 +1054,43 @@ pub(in crate::game) fn king_set_enabled(
             pvp.chat.copy = on;
             pvp.chat.search = on;
         }
+        "itemview" => {
+            if on {
+                if !(pvp.tweaks.fire_lower > 0
+                    || pvp.tweaks.shield_size != 100
+                    || pvp.tweaks.totem_size != 100
+                    || pvp.tweaks.numeric_enchants
+                    || pvp.tweaks.glint.is_some())
+                {
+                    pvp.tweaks.fire_lower = 25;
+                    pvp.tweaks.shield_size = 75;
+                    pvp.tweaks.totem_size = 75;
+                    pvp.tweaks.numeric_enchants = true;
+                    pvp.tweaks.glint = Some(Colour::Yellow);
+                }
+            } else {
+                pvp.tweaks.fire_lower = 0;
+                pvp.tweaks.shield_size = 100;
+                pvp.tweaks.totem_size = 100;
+                pvp.tweaks.numeric_enchants = false;
+                pvp.tweaks.glint = None;
+            }
+        }
         "worldview" => {
-            pvp.tweaks.clear_water = on;
-            pvp.tweaks.clear_lava = on;
+            if on {
+                if pvp.tweaks.time.is_none()
+                    && pvp.tweaks.weather.is_none()
+                    && !pvp.tweaks.clear_water
+                    && !pvp.tweaks.clear_lava
+                {
+                    pvp.tweaks.clear_water = true;
+                }
+            } else {
+                pvp.tweaks.time = None;
+                pvp.tweaks.weather = None;
+                pvp.tweaks.clear_water = false;
+                pvp.tweaks.clear_lava = false;
+            }
         }
         _ => {}
     }
@@ -677,15 +1098,13 @@ pub(in crate::game) fn king_set_enabled(
 
 pub(in crate::game) fn king_reset(pvp: &mut horizon_client_render::pvp::Pvp, id: &str) {
     if hud_bool(&pvp.hud, id).is_some() {
-        let corner = hud_corner(&pvp.hud, id).unwrap_or(Corner::TopLeft);
-        let _ = corner;
-        pvp.hud.background = true;
-        pvp.hud.opacity = 47;
-        pvp.hud.text = Colour::White;
-        pvp.hud.shadow = true;
+        let defaults = Hud::default();
+        if let Some(corner) = hud_corner(&defaults, id) {
+            set_corner(&mut pvp.hud, id, corner);
+        }
         if id == "armour" {
-            pvp.hud.armour_percent = false;
-            pvp.hud.armour_gap = 2;
+            pvp.hud.armour_percent = defaults.armour_percent;
+            pvp.hud.armour_gap = defaults.armour_gap;
         }
         return;
     }
@@ -738,6 +1157,8 @@ pub(in crate::game) fn king_reset(pvp: &mut horizon_client_render::pvp::Pvp, id:
         "worldview" => {
             pvp.tweaks.clear_water = false;
             pvp.tweaks.clear_lava = false;
+            pvp.tweaks.time = None;
+            pvp.tweaks.weather = None;
         }
         _ => {}
     }
@@ -756,9 +1177,90 @@ impl Game<'_> {
             KingAction::Enable { id, on } => king_set_enabled(pvp, &id, on),
             KingAction::Reset { id } => king_reset(pvp, &id),
             KingAction::Notify(msg) => {
-                let _ = msg;
+                log::warn!("King Client menu action is unavailable: {msg}");
             }
         }
         self.settings.save(&Self::options_path());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_client_render::pvp::{Hud, Pvp, ViewTime, ViewWeather};
+
+    #[test]
+    fn hud_widget_settings_change_only_that_widget() {
+        let mut pvp = Pvp::default();
+        king_apply(&mut pvp, "cps", 0, 3);
+        assert_eq!(pvp.hud.cps_corner, Corner::BottomRight);
+        assert_eq!(pvp.hud.fps_corner, Hud::default().fps_corner);
+        assert_eq!(
+            pvp.hud,
+            Hud {
+                cps_corner: Corner::BottomRight,
+                ..Hud::default()
+            }
+        );
+        assert_eq!(king_values(&pvp, "cps").unwrap(), [3]);
+        assert!(king_options("cps", 1).is_none());
+
+        king_reset(&mut pvp, "cps");
+        assert_eq!(pvp.hud, Hud::default());
+    }
+
+    #[test]
+    fn armour_reset_restores_only_its_own_defaults() {
+        let mut pvp = Pvp::default();
+        king_apply(&mut pvp, "armour", 0, 2);
+        king_apply(&mut pvp, "armour", 1, 1);
+        king_apply(&mut pvp, "armour", 2, 4);
+        assert_eq!(pvp.hud.armour_corner, Corner::BottomLeft);
+        assert!(pvp.hud.armour_percent);
+        assert_eq!(pvp.hud.armour_gap, 8);
+
+        king_reset(&mut pvp, "armour");
+        assert_eq!(pvp.hud.armour_corner, Corner::BottomRight);
+        assert!(!pvp.hud.armour_percent);
+        assert_eq!(pvp.hud.armour_gap, Hud::default().armour_gap);
+    }
+
+    #[test]
+    fn crosshair_enable_switch_applies_and_restores_the_default() {
+        let mut pvp = Pvp::default();
+        king_set_enabled(&mut pvp, "crosshair", true);
+        assert_eq!(pvp.crosshair.shape, Shape::T);
+        assert!(pvp.crosshair.outline);
+        king_set_enabled(&mut pvp, "crosshair", false);
+        assert_eq!(pvp.crosshair, Crosshair::default());
+    }
+
+    #[test]
+    fn item_view_enable_switch_applies_and_restores_its_settings() {
+        let mut pvp = Pvp::default();
+        king_set_enabled(&mut pvp, "itemview", true);
+        assert_eq!(pvp.tweaks.fire_lower, 25);
+        assert_eq!(pvp.tweaks.shield_size, 75);
+        assert_eq!(pvp.tweaks.totem_size, 75);
+        assert!(pvp.tweaks.numeric_enchants);
+        assert_eq!(pvp.tweaks.glint, Some(Colour::Yellow));
+
+        king_set_enabled(&mut pvp, "itemview", false);
+        assert_eq!(pvp.tweaks, horizon_client_render::pvp::Tweaks::default());
+    }
+
+    #[test]
+    fn disabling_world_view_clears_all_local_overrides() {
+        let mut pvp = Pvp::default();
+        pvp.tweaks.time = Some(ViewTime::Sunset);
+        pvp.tweaks.weather = Some(ViewWeather::Rain);
+        pvp.tweaks.clear_water = true;
+        pvp.tweaks.clear_lava = true;
+
+        king_set_enabled(&mut pvp, "worldview", false);
+        assert_eq!(pvp.tweaks.time, None);
+        assert_eq!(pvp.tweaks.weather, None);
+        assert!(!pvp.tweaks.clear_water);
+        assert!(!pvp.tweaks.clear_lava);
     }
 }

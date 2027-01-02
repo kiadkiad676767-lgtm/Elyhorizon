@@ -8,10 +8,11 @@ use super::*;
 
 use super::king_menus::KingAction;
 use super::king_menus::{king_options, king_values};
+use horizon_king_menus::MENU_ID;
 use horizon_client::hud::{HudAtlas, HudBatch};
 use horizon_hooks::screens::{Canvas, Entry, Host, Key, OverlayScreen, WardrobeSnapshot};
-use winit::event::{ElementState, MouseButton, WindowEvent};
-use winit::keyboard::PhysicalKey;
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::keyboard::{KeyCode, PhysicalKey};
 
 impl Game<'_> {
     pub(in crate::game) fn overlay_screen(&self) -> Option<&'static dyn OverlayScreen> {
@@ -35,6 +36,9 @@ impl Game<'_> {
         self.capture(false);
         // Last, so a close or choose asked from `opened` stands.
         screen.opened(self);
+        if screen.id() == MENU_ID {
+            super::king_menus::open_v3();
+        }
     }
 
     pub(in crate::game) fn close_overlay(&mut self) {
@@ -102,7 +106,11 @@ impl Game<'_> {
 
     pub(in crate::game) fn overlay_escape(&mut self) {
         if let Some(screen) = self.overlay_screen() {
-            screen.key(Key::Escape, self);
+            if screen.id() == MENU_ID {
+                super::king_menus::key_v3(Key::Escape, self);
+            } else {
+                screen.key(Key::Escape, self);
+            }
         }
     }
 
@@ -111,11 +119,38 @@ impl Game<'_> {
             return false;
         };
         match event {
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed && screen.id() == MENU_ID =>
+            {
+                if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Backspace)) {
+                    super::king_menus::type_v3('\u{8}');
+                    return true;
+                }
+                if let Some(text) = event.text.as_deref() {
+                    for character in text.chars() {
+                        super::king_menus::type_v3(character);
+                    }
+                    return !text.is_empty();
+                }
+                false
+            }
+            WindowEvent::MouseWheel { delta, .. } if screen.id() == MENU_ID => {
+                let down = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => *y < 0.0,
+                    MouseScrollDelta::PixelDelta(position) => position.y < 0.0,
+                };
+                super::king_menus::scroll_v3(down);
+                true
+            }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
                 if let PhysicalKey::Code(k) = event.physical_key
                     && self.settings.keys.translate(k) == Self::trigger_key(screen).map(Ok)
                 {
-                    screen.trigger_released(self);
+                    if screen.id() == MENU_ID {
+                        super::king_menus::key_v3(Key::Trigger, self);
+                    } else {
+                        screen.trigger_released(self);
+                    }
                     return true;
                 }
                 false
@@ -125,7 +160,31 @@ impl Game<'_> {
                 button: MouseButton::Left,
                 ..
             } => {
-                screen.click(self);
+                if screen.id() == MENU_ID {
+                    let mut host = DrawHost {
+                        game: self,
+                        entries: Vec::new(),
+                        pending: None,
+                        queued: Vec::new(),
+                        refresh_requested: false,
+                    };
+                    super::king_menus::click_v3(self.cursor.input(), &mut host);
+                    let queued = std::mem::take(&mut host.queued);
+                    let pending = std::mem::take(&mut host.pending);
+                    drop(host);
+                    for action in queued {
+                        self.king_apply_action(action);
+                    }
+                    match pending {
+                        Some(None) => horizon_hooks::screens::Host::close(self),
+                        Some(Some(id)) => {
+                            let _ = horizon_hooks::screens::Host::choose(self, &id);
+                        }
+                        None => {}
+                    }
+                } else {
+                    screen.click(self);
+                }
                 true
             }
             _ => false,
@@ -153,13 +212,18 @@ impl Game<'_> {
             refresh_requested: false,
         };
         {
-            let mut canvas = OverlayCanvas {
-                game: self,
-                batch,
-                atlas: &self.gui.atlas,
-                cursor,
-            };
-            screen.draw(&mut canvas, &mut host);
+            if screen.id() == MENU_ID {
+                let mut draw = super::host::draw::GameDrawContext::new(self, batch);
+                super::king_menus::draw_v3(&mut draw, cursor, &mut host);
+            } else {
+                let mut canvas = OverlayCanvas {
+                    game: self,
+                    batch,
+                    atlas: &self.gui.atlas,
+                    cursor,
+                };
+                screen.draw(&mut canvas, &mut host);
+            }
         }
         let queued = std::mem::take(&mut host.queued);
         let pending = std::mem::take(&mut host.pending);

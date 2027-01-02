@@ -24,17 +24,11 @@ pub struct ModDef {
 }
 
 const CORNERS: &[&str] = &["Top left", "Top right", "Bottom left", "Bottom right"];
-const OPACITIES: &[&str] = &["0%", "25%", "47%", "75%", "100%"];
-const TEXTS: &[&str] = &["White", "Gold", "Red", "Green", "Aqua"];
 
 fn hud_rows(position: usize, armor: bool) -> Vec<(&'static str, Kind)> {
-    let mut rows: Vec<(&'static str, Kind)> = vec![
-        ("Position", Kind::Cycle(CORNERS, position)),
-        ("Box (all HUD)", Kind::Toggle(true)),
-        ("Box opacity", Kind::Cycle(OPACITIES, 2)),
-        ("Text color", Kind::Cycle(TEXTS, 0)),
-        ("Text shadow", Kind::Toggle(true)),
-    ];
+    // Each widget owns its position (and, for armour, its own rows). Shared box, opacity,
+    // text colour and shadow stay out of a widget's list so one widget never changes another.
+    let mut rows: Vec<(&'static str, Kind)> = vec![("Position", Kind::Cycle(CORNERS, position))];
     if armor {
         rows.push(("Show percent", Kind::Toggle(false)));
         rows.push(("Spacing", Kind::Cycle(&["0", "1", "2", "3", "4"], 2)));

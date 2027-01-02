@@ -50,6 +50,7 @@ pub(crate) fn command(
             return Err(refused.in_window());
         }
     };
+    let may_use_king_account = pass.as_ref().map_or(true, |session| session.file.is_none());
     if let Some(account::GameSession {
         file,
         offline,
@@ -102,7 +103,13 @@ pub(crate) fn command(
     if let Some((flag, value)) = quick_play {
         after.arg(flag).arg(value);
     }
-    backend::append_game_args(&mut after);
+    let extra_args = backend::game_args();
+    append_king_account_name(
+        &mut after,
+        &instance.home,
+        may_use_king_account,
+        &extra_args,
+    );
     let after: Vec<_> = after.get_args().map(ToOwned::to_owned).collect();
     // Last, around every argument: the instance's pre-launch command, wrapper and variables.
     found.vars = instance.vars(cmd.get_program());
@@ -121,6 +128,50 @@ pub(crate) fn command(
         profile: Box::new(profile),
         run,
     })
+}
+
+fn has_explicit_player_name(args: &[String]) -> bool {
+    args.iter()
+        .any(|arg| arg == "--name" || arg.starts_with("--name="))
+}
+
+fn append_king_account_name(
+    cmd: &mut std::process::Command,
+    home: &std::path::Path,
+    may_use_king_account: bool,
+    extra_args: &[String],
+) {
+    if may_use_king_account && !has_explicit_player_name(extra_args) {
+        if let Some(name) = read_king_account(home) {
+            cmd.arg("--name").arg(name);
+        }
+    }
+    cmd.args(extra_args);
+}
+
+fn read_king_account(home: &std::path::Path) -> Option<String> {
+    let path = home.join("king_account.txt");
+    let contents = match std::fs::read_to_string(&path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            eprintln!("King Client: could not read {}: {error}", path.display());
+            return None;
+        }
+    };
+    let name = contents.trim();
+    if !(3..=16).contains(&name.len())
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        eprintln!(
+            "King Client: {} contains an invalid offline player name.",
+            path.display()
+        );
+        return None;
+    }
+    Some(name.to_owned())
 }
 
 #[cfg(test)]
@@ -143,5 +194,69 @@ mod tests {
         let ready = command(plan, Err(Default::default()), &mut found);
         assert!(ready.is_err(), "a refused session must not start the game");
         assert_eq!(found.owner, Some(false));
+    }
+
+    #[test]
+    fn king_account_file_is_trimmed_and_invalid_names_are_ignored() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("king_account.txt");
+        std::fs::write(&path, "  King_Player\n").unwrap();
+        assert_eq!(
+            read_king_account(home.path()).as_deref(),
+            Some("King_Player")
+        );
+
+        std::fs::write(&path, "two words\n").unwrap();
+        assert_eq!(read_king_account(home.path()), None);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(read_king_account(home.path()), None);
+    }
+
+    #[test]
+    fn explicit_player_name_argument_takes_precedence() {
+        assert!(has_explicit_player_name(&[
+            "--name".into(),
+            "Chosen".into(),
+        ]));
+        assert!(has_explicit_player_name(&["--name=Chosen".into()]));
+        assert!(!has_explicit_player_name(&[
+            "--world".into(),
+            "Test".into()
+        ]));
+    }
+
+    #[test]
+    fn account_name_is_only_added_without_a_session_or_explicit_name() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("king_account.txt"), "King_Player\n").unwrap();
+
+        let mut offline = std::process::Command::new("");
+        append_king_account_name(&mut offline, home.path(), true, &[]);
+        assert_eq!(
+            offline
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+            ["--name", "King_Player"]
+        );
+
+        let mut authenticated = std::process::Command::new("");
+        append_king_account_name(&mut authenticated, home.path(), false, &[]);
+        assert!(authenticated.get_args().next().is_none());
+
+        let mut explicit = std::process::Command::new("");
+        append_king_account_name(
+            &mut explicit,
+            home.path(),
+            true,
+            &["--name".into(), "Chosen".into()],
+        );
+        assert_eq!(
+            explicit
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+            ["--name", "Chosen"]
+        );
     }
 }
