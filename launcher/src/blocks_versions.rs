@@ -18,7 +18,7 @@ impl Launcher {
     /// Join a friend: a code field and Join, which starts the game straight
     /// into the friend's world (errors show in the game).
     /// Plays the selected instance straight into a world (`--world`) or a server (`--server`):
-    /// flags every Horizon release takes.
+    /// flags every KNG Client release takes.
     pub(crate) fn quick_play(&mut self, flag: &'static str, value: String) {
         self.quick_play = Some((flag, value));
         self.play();
@@ -270,6 +270,36 @@ impl Launcher {
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.import_build(cx)))
                 .into_any_element()
         };
+        let sponsor = (!self.links.sponsor.is_empty()).then(|| {
+            plate(&t)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(16.))
+                .p(px(24.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(
+                            text(theme::HEADING)
+                                .text_color(t.ink)
+                                .child(tr("Support the work below")),
+                        )
+                        .child(text(theme::UI).text_color(t.muted).child(tr(
+                            "KNG Client is built in the open. Sponsors fund the next release.",
+                        ))),
+                )
+                .child(
+                    button("sponsor", "Sponsor", Kind::Secondary, &t)
+                        .bg(t.plate)
+                        .on_click({
+                            let url = self.links.sponsor.clone();
+                            move |_: &ClickEvent, _, cx| cx.open_url(&url)
+                        }),
+                )
+        });
         let page = div()
             .flex()
             .flex_col()
@@ -290,7 +320,25 @@ impl Launcher {
                     .child(import),
             )
             .children(self.import_error.clone().map(|e| notice(e, &t)));
-        let page = page.children(self.local_build_sections(&on_disk, cx));
+        // Builds made here, not downloaded, are listed apart from the releases.
+        let page = page
+            .children(self.local_builds(
+                "Native mod builds",
+                native_mods::is_native,
+                None,
+                &on_disk,
+                cx,
+            ))
+            .children(self.local_builds(
+                "Imported builds",
+                build_import::is_imported,
+                Some(tr(
+                    "Unsigned: you picked these programs yourself, and KNG Client can't \
+                    check where they came from. Updates never replace them.",
+                )),
+                &on_disk,
+                cx,
+            ));
         let releases = match &self.releases {
             Load::Loading => return page.child(centered(tr("Loading releases…"), &t)),
             Load::Failed(e) => {

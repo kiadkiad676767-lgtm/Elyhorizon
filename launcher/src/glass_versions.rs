@@ -356,7 +356,7 @@ impl Launcher {
         })
     }
 
-    /// The names of the Horizon instances that play `tag`.
+    /// The names of the KNG Client instances that play `tag`.
     pub(crate) fn instances_using(&self, tag: &str) -> Vec<&str> {
         self.instances
             .list
@@ -388,7 +388,7 @@ impl Launcher {
         let page_title = ui::page_head(
             tr("Versions"),
             tr(
-                "Horizon's Nightly builds, newest first. Your worlds live in the game \
+                "KNG Client's Nightly builds, newest first. Your worlds live in the game \
                 folder, so removing a version never touches them.",
             ),
         )
@@ -439,29 +439,32 @@ impl Launcher {
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.import_build(cx)))
                 .into_any_element()
         };
-        // Asks the bases for the list now, instead of at the next half-hourly check: a Nightly
-        // published minutes after the last one shows (and installs, with the switch on) at once.
-        let refresh = ui::quiet_icon(
-            "versions-refresh",
-            Some("refresh"),
-            if self.checking_updates {
-                tr("Checking…")
-            } else {
-                tr("Refresh")
-            },
-            36.,
-            &t,
-        )
-        .map(|b| {
-            if self.checking_updates {
-                // Dimmed and inert, as the other busy buttons (glass_servers.rs, glass_mods.rs).
-                b.opacity(0.4).cursor_default()
-            } else {
-                b.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.check_updates(ReleaseCheck::Refresh);
-                    cx.notify();
-                }))
-            }
+        let sponsor = (!self.links.sponsor.is_empty()).then(|| {
+            let url = self.links.sponsor.clone();
+            crate::glass::plate(radius::PANEL)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(16.))
+                .p(px(24.))
+                .mb(px(24.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(
+                            ui::text(16., FontWeight::SEMIBOLD, ink::FULL)
+                                .child(tr("Support the work below")),
+                        )
+                        .child(ui::text(14., FontWeight::NORMAL, ink::BODY).child(tr(
+                            "KNG Client is built in the open. Sponsors fund the next release.",
+                        ))),
+                )
+                .child(
+                    ui::quiet_icon("sponsor", None, tr("Sponsor"), 36., &t)
+                        .on_click(move |_: &ClickEvent, _, cx| cx.open_url(&url)),
+                )
         });
         let actions = div()
             .flex()
@@ -489,7 +492,44 @@ impl Launcher {
         );
         page = page
             .children(self.import_error.clone().map(|e| notice(e, &t).mb(px(10.))))
-            .children(self.local_build_sections(on_disk, cx));
+            .children(self.glass_local_builds(
+                "Native mod builds",
+                &native_mods::is_native,
+                None,
+                on_disk,
+                cx,
+            ))
+            .children(self.glass_local_builds(
+                "Imported builds",
+                &build_import::is_imported,
+                Some(tr(
+                    "Unsigned: you picked these programs yourself, and KNG Client can't \
+                    check where they came from. Updates never replace them.",
+                )),
+                on_disk,
+                cx,
+            ));
+        // Installed versions the release list doesn't hold (it failed, came back empty, or no
+        // longer offers them) stay listed with their own Use and Delete.
+        let listed: Vec<&str> = match &self.releases {
+            Load::Ready(r) => r.iter().map(|r| r.tag.as_str()).collect(),
+            _ => Vec::new(),
+        };
+        if !matches!(self.releases, Load::Loading) {
+            page = page.children(self.glass_local_builds(
+                "Installed here",
+                &|tag| {
+                    !native_mods::is_native(tag)
+                        && !build_import::is_imported(tag)
+                        && !listed.contains(&tag)
+                },
+                Some(tr(
+                    "Not in KNG Client's version list right now. You can still play or remove them.",
+                )),
+                on_disk,
+                cx,
+            ));
+        }
         // The list's own states sit in a card, readable on any sky; a failure says it plainly.
         let state_card = |text_: String, retry: bool, cx: &mut Context<Self>| {
             crate::glass::plate(radius::PANEL)
@@ -516,13 +556,13 @@ impl Launcher {
                 // A lost connection in plain words; anything else after what failed.
                 let said = match e.starts_with("No connection") {
                     true => download_error(e),
-                    false => trf("Couldn't load Horizon's versions. {error}", &[("error", e)]),
+                    false => trf("Couldn't load KNG Client's versions. {error}", &[("error", e)]),
                 };
                 return page.child(state_card(said, true, cx));
             }
             Load::Ready(r) if r.is_empty() => {
                 return page.child(state_card(
-                    tr("Horizon's version list came back empty.").into(),
+                    tr("KNG Client's version list came back empty.").into(),
                     true,
                     cx,
                 ));

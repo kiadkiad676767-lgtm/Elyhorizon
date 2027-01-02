@@ -70,7 +70,7 @@ pub enum Refusal {
 pub enum WayOn {
     /// Play another game build (instance settings, Installation).
     OtherBuild,
-    /// The problem is Horizon's: report it.
+    /// The problem is KNG Client's: report it.
     Report,
     /// Nothing is wrong but the connection: build again once it is back.
     Retry,
@@ -131,7 +131,7 @@ impl std::fmt::Display for Refusal {
                 &[("build", build)],
             ),
             Self::Unsigned { build, .. } => trf(
-                "The mod tools for {build} didn't pass Horizon's safety check, so nothing was installed and your game is untouched. Try again later; if it keeps happening, please report it.",
+                "The mod tools for {build} didn't pass KNG Client's safety check, so nothing was installed and your game is untouched. Try again later; if it keeps happening, please report it.",
                 &[("build", build)],
             ),
             Self::UpdateLauncher { build, what } => trf(
@@ -147,7 +147,7 @@ impl std::fmt::Display for Refusal {
                 &[("build", build), ("why", why)],
             ),
             Self::Host => {
-                tr("Native mods can't be built on this computer: Horizon has no game package for its system yet.").into()
+                tr("Native mods can't be built on this computer: KNG Client has no game package for its system yet.").into()
             }
             Self::Cache(why) => trf(
                 "Could not keep the mod tools: {why}",
@@ -168,7 +168,7 @@ fn megabytes(bytes: u64) -> String {
 }
 
 /// A build as people read it: as the Versions page names its Nightly ("the Nov 13 update"),
-/// found from an installed version when the index has no name, else "your Horizon version"
+/// found from an installed version when the index has no name, else "your KNG Client version"
 /// (an imported build or a snapshot), never a commit. Anything but a build id (a mod's manifest
 /// may say anything) is shown as it is, cut where a character ends.
 pub fn shown(commit: &str, nightly: Option<&str>) -> String {
@@ -178,9 +178,9 @@ pub fn shown(commit: &str, nightly: Option<&str>) -> String {
 /// The display label and, only for an unnamed build, its full commit.
 fn build_label<'a>(commit: &'a str, nightly: Option<&str>) -> (String, Option<&'a str>) {
     match nightly.map(str::to_owned).or_else(|| nightly_of(commit)) {
-        Some(nightly) => (nightly_name(&nightly), None),
-        None if super::is_revision(commit) => (tr("your Horizon version").to_owned(), Some(commit)),
-        None => (commit.get(..7).unwrap_or(commit).to_owned(), None),
+        Some(nightly) => name(&nightly),
+        None if super::is_revision(commit) => crate::i18n::tr("your KNG Client version").to_string(),
+        None => commit.get(..7).unwrap_or(commit).to_owned(),
     }
 }
 
@@ -236,13 +236,13 @@ pub fn name_of(commit: &str) -> Option<String> {
     nightly_of(commit).map(|name| shown(commit, Some(&name)))
 }
 
-/// Build `commit` as players read it, for a mod's fit: [`name_of`], else "another Horizon
+/// Build `commit` as players read it, for a mod's fit: [`name_of`], else "another KNG Client
 /// version", never a commit.
 pub fn known_name(commit: &str) -> String {
     match name_of(commit) {
         Some(name) => name,
         None if super::is_revision(commit) => {
-            crate::i18n::tr("another Horizon version").to_string()
+            crate::i18n::tr("another KNG Client version").to_string()
         }
         None => commit.get(..7).unwrap_or(commit).to_owned(),
     }
@@ -266,7 +266,7 @@ pub(super) struct Base {
 /// One place SDK files are asked from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Source {
-    /// The releases list's bases, asked through Horizon's https-only agent, in order.
+    /// The releases list's bases, asked through KNG Client's https-only agent, in order.
     Listed(Vec<String>),
     /// [`BASE_VAR`] as an address (`<url>/{tag}/{file}`), asked as it always was.
     Url(String),
@@ -649,7 +649,7 @@ fn downloadable(sdk: &Sdk, base: &Base) -> Result<(), Refusal> {
     Err(Refusal::Refused {
         build: sdk.shown(),
         why: tr(
-            "Horizon's releases list isn't current, so nothing new is downloaded: connect to \
+            "KNG Client's releases list isn't current, so nothing new is downloaded: connect to \
                  the internet and start the build again",
         )
         .into(),
@@ -718,7 +718,7 @@ fn pinned(bytes: &[u8], pin: &horizon_release_sign::dist::File) -> Result<(), St
     match bytes.len() as u64 == pin.size && sha256(bytes) == pin.sha256 {
         true => Ok(()),
         false => Err(trf(
-            "{name} is not the file Horizon's releases list pins",
+            "{name} is not the file KNG Client's releases list pins",
             &[("name", &pin.name)],
         )),
     }
@@ -734,7 +734,7 @@ fn agrees(sdk: &Sdk, base: &Base, name: &str) -> Result<(), Refusal> {
     let asset = sdk.index.asset(name).map_err(|r| newer(sdk, r))?;
     match base.pin(&tag(sdk.commit()), name) {
         Some(pin) if pin.sha256 != asset.sha256 || pin.size != asset.size => Err(refused(trf(
-            "{name} is not the file Horizon's releases list pins",
+            "{name} is not the file KNG Client's releases list pins",
             &[("name", name)],
         ))),
         _ => Ok(()),
@@ -901,17 +901,23 @@ pub(super) fn surface(sdk: &Sdk, base: &Base) -> Result<mod_surface::Surface, Re
 pub(super) fn game_fingerprints(
     sdk: &Sdk,
     base: &Base,
-    stop: &dyn Fn() -> Result<(), String>,
 ) -> Result<BTreeMap<String, String>, Refusal> {
     let name = horizon_platform::mod_package::build_data::ARCHIVE;
-    match sdk.index.asset(name) {
-        Ok(_) => {}
-        Err(sdk::Refusal::Unlisted(_)) => return Ok(BTreeMap::new()),
-        Err(why) => return Err(newer(sdk, why)),
+    if sdk.index.asset(name).is_err() {
+        return Ok(BTreeMap::new());
     }
     let into = sdk.dir.join("build-data");
     let mut fetched = Fetched::default();
-    fetch_into(sdk, base, name, &into, false, &mut fetched, &|_| {}, stop)?;
+    fetch_into(
+        sdk,
+        base,
+        name,
+        &into,
+        false,
+        &mut fetched,
+        &|_| {},
+        &|| Ok(()),
+    )?;
     horizon_platform::mod_package::build_data::game_fingerprints(&into).map_err(|why| {
         Refusal::Refused {
             build: sdk.shown(),

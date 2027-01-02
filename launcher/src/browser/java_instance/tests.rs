@@ -241,13 +241,7 @@ fn installs_jars_with_dependencies_then_updates_and_removes() {
         .lookup("map")
         .cloned()
         .unwrap();
-    assert_eq!(
-        update_for(&fake, &t, &home, &entry)
-            .unwrap()
-            .unwrap()
-            .number,
-        "2"
-    );
+    assert_eq!(update_for(&fake, &t, &entry).unwrap().unwrap().number, "2");
     // Turned off, the mod is kept as `.jar.disabled`, which the loaders skip.
     set_on(&home, &entry, false).unwrap();
     assert!(!is_on(&home, &entry));

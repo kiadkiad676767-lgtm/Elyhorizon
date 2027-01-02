@@ -1,0 +1,533 @@
+name: KNG Client release
+
+on:
+  push:
+    branches: [main]
+    tags: ['kng-client-v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version, for example 0.2.1 or 0.2.1-beta.1'
+        required: true
+        type: string
+      publish:
+        description: Publish to GitHub Releases (otherwise build an Actions artifact only)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kng-client-${{ github.ref_type == 'tag' && github.ref_name || inputs.version || github.ref_name }}
+  # Keep a build alive when another commit reaches main. Cancelling a queued
+  # matrix run can leave GitHub with a failed workflow that has no jobs/logs.
+  cancel-in-progress: false
+
+env:
+  # Keep the normal release profile for packages that can be published.
+  GAME_PROFILE: ${{ github.event_name == 'push' && github.ref_type == 'branch' && 'fast' || 'release' }}
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  build:
+    if: github.repository == 'kiadkiad676767-lgtm/KingClient'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      commit: ${{ steps.version.outputs.commit }}
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+      # Public Desktop registration, compiled into the EXE; never provide a client secret.
+      HORIZON_ELY_CLIENT_ID: ${{ vars.HORIZON_ELY_CLIENT_ID }}
+      HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
+      HORIZON_TELEMETRY_URL: 'off'
+      HORIZON_LAUNCHER_NO_SELF_UPDATE: '1'
+      HORIZON_NO_AUDIO: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Version and isolated test homes
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_EVENT_NAME -eq 'push') {
+            $env:GITHUB_REF_NAME -replace '^kng-client-v', ''
+          } elseif ($env:GITHUB_EVENT_NAME -eq 'push') {
+            "0.0.0-ci.$env:GITHUB_RUN_NUMBER"
+          } else { $env:INPUT_VERSION }
+          if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$') {
+            throw 'Expected a version such as 0.2.1 or 0.2.1-beta.1'
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=kng-client-v$version" >> $env:GITHUB_OUTPUT
+          "commit=$(git rev-parse HEAD)" >> $env:GITHUB_OUTPUT
+          "HORIZON_LAUNCHER_VERSION=$version" >> $env:GITHUB_ENV
+          "HORIZON_LAUNCHER_TAG=kng-client-v$version" >> $env:GITHUB_ENV
+          "HORIZON_VERSION=$version" >> $env:GITHUB_ENV
+          $scratch = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
+          foreach ($key in @('HORIZON_HOME', 'HORIZON_LAUNCHER_HOME', 'XDG_DATA_HOME',
+            'XDG_CONFIG_HOME', 'HORIZON_LAUNCHER_TRASH', 'HORIZON_LAUNCHER_CLIPBOARD',
+            'HORIZON_LAUNCHER_DESKTOP')) {
+            $dir = Join-Path $scratch $key
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            "$key=$dir" >> $env:GITHUB_ENV
+          }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Test offline release validators
+        run: python -m unittest tests.test_ely_oauth_release tests.test_launcher_package
+      - name: Require a valid public Ely.by Desktop registration
+        run: python tools/check_ely_oauth.py
+      - name: Restore Cargo dependencies and build cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            launcher -> target
+          shared-key: kng-client-windows-${{ env.GAME_PROFILE }}
+          cache-bin: true
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Check public files
+        run: python tools/check_public_tree.py
+      - name: Test launcher
+        run: cargo test --manifest-path launcher/Cargo.toml --release --locked --lib --bins
+      - name: Test game authentication
+        # The renderer test binary exceeds hosted Windows memory with release LTO.
+        # Keep release optimization for shipped binaries, not the test harness.
+        run: cargo test --profile fast --locked -p horizon-client-render --no-default-features --lib auth::tests
+      - name: Build launcher
+        run: cargo build --manifest-path launcher/Cargo.toml --release --locked --bin horizon-launcher
+      - name: Build matching Horizon client
+        run: cargo build --profile $env:GAME_PROFILE --locked -p horizon-game --bin horizon-client
+      - name: Check Windows runtime dependencies
+        run: |
+          python tools/check_imports.py launcher/target/release/horizon-launcher.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/check_imports.py "target/$env:GAME_PROFILE/horizon-client.exe"
+      - name: Package launcher and client together
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $folder = 'dist/KNG-Client'
+          New-Item -ItemType Directory -Path $folder -Force | Out-Null
+          Copy-Item launcher/target/release/horizon-launcher.exe $folder
+          # The native setup wizard is selected by the executable's setup name.
+          Copy-Item launcher/target/release/horizon-launcher.exe "$folder/KNG-Client-setup.exe"
+          Copy-Item "target/$env:GAME_PROFILE/horizon-client.exe" $folder
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, docs/elyby-account.md $folder
+          Copy-Item packaging/windows/elyhorizon-readme.txt "$folder/README.txt"
+          $archive = "KNG-Client-$env:VERSION-windows-x64.zip"
+          Compress-Archive -Path $folder -DestinationPath "dist/$archive"
+          "### Windows x64 bundle: $archive" >> $env:GITHUB_STEP_SUMMARY
+      - name: Build KNG Client installer
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          if (!(Test-Path $compiler)) { throw 'Inno Setup 6 compiler is missing on this runner' }
+          $payload = (Resolve-Path dist/KNG-Client).Path
+          $output = (Resolve-Path dist).Path
+          $numeric = ($env:VERSION -split '-')[0] + '.0'
+          & $compiler "/DAppVersion=$env:VERSION" "/DNumericVersion=$numeric" "/DPayloadDir=$payload" "/DBuildOutputDir=$output" packaging/windows/elyhorizon.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify installer and uninstaller
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $installed = Join-Path $env:RUNNER_TEMP ('kng-client-install-' + [guid]::NewGuid().ToString('N'))
+          $setup = (Resolve-Path "dist/KNG-Client-$env:VERSION-windows-x64-setup.exe").Path
+          $process = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', '/TASKS=', "/DIR=`"$installed`"") -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer failed: $($process.ExitCode)" }
+          foreach ($name in @('horizon-launcher.exe', 'horizon-client.exe')) {
+            $expected = (Get-FileHash "dist/KNG-Client/$name" -Algorithm SHA256).Hash
+            if ((Get-FileHash (Join-Path $installed $name) -Algorithm SHA256).Hash -ne $expected) {
+              throw "Installer did not install the matching $name"
+            }
+          }
+          # The installed EXE must work without the build job's environment or keychain.
+          $expectedClientId = $env:HORIZON_ELY_CLIENT_ID
+          Remove-Item Env:HORIZON_ELY_CLIENT_ID -ErrorAction SilentlyContinue
+          Remove-Item Env:HORIZON_ELY_CLIENT_SECRET -ErrorAction SilentlyContinue
+          Remove-Item Env:HORIZON_ELY_REDIRECT_URI -ErrorAction SilentlyContinue
+          $env:HORIZON_LAUNCHER_HOME = Join-Path $env:RUNNER_TEMP ('kng-client-clean-' + [guid]::NewGuid().ToString('N'))
+          $auth = & (Join-Path $installed 'horizon-launcher.exe') --json account ely-status | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $auth.client_id -ne $expectedClientId -or $auth.bundled_client_id -ne $expectedClientId -or $auth.flow -ne 'authorization_code_pkce' -or $auth.client_secret_required -ne $false) {
+            throw 'Installed launcher is missing its public PKCE configuration'
+          }
+          python tools/check_launcher_package.py --launcher (Join-Path $installed 'horizon-launcher.exe') --client (Join-Path $installed 'horizon-client.exe') --client-id $expectedClientId
+          if ($LASTEXITCODE -ne 0) { throw 'Installed clean-home smoke test failed' }
+          $process = Start-Process -FilePath (Join-Path $installed 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Uninstaller failed: $($process.ExitCode)" }
+          foreach ($name in @('horizon-launcher.exe', 'horizon-client.exe')) {
+            if (Test-Path (Join-Path $installed $name)) { throw "Uninstaller left $name behind" }
+          }
+      - name: Checksum release files
+        run: |
+          Get-ChildItem dist -File | Where-Object { $_.Extension -in @('.zip', '.exe') } | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content -Encoding ascii dist/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kng-client-windows-x64
+          path: |
+            dist/*.zip
+            dist/KNG-Client-${{ steps.version.outputs.version }}-windows-x64-setup.exe
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+  linux:
+    if: false
+    name: Linux x86_64
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      HORIZON_ELY_CLIENT_ID: ${{ vars.HORIZON_ELY_CLIENT_ID }}
+      HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
+      HORIZON_TELEMETRY_URL: 'off'
+      HORIZON_LAUNCHER_NO_SELF_UPDATE: '1'
+      HORIZON_NO_AUDIO: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Version and isolated test homes
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version=$INPUT_VERSION
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              version=${GITHUB_REF_NAME#kng-client-v}
+            else version="0.0.0-ci.$GITHUB_RUN_NUMBER"; fi
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || { echo '::error::Invalid release version'; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "HORIZON_LAUNCHER_VERSION=$version" >> "$GITHUB_ENV"
+          echo "HORIZON_LAUNCHER_TAG=kng-client-v$version" >> "$GITHUB_ENV"
+          echo "HORIZON_VERSION=$version" >> "$GITHUB_ENV"
+          scratch=$(mktemp -d)
+          for key in HORIZON_HOME HORIZON_LAUNCHER_HOME XDG_DATA_HOME XDG_CONFIG_HOME HORIZON_LAUNCHER_TRASH HORIZON_LAUNCHER_CLIPBOARD HORIZON_LAUNCHER_DESKTOP; do
+            mkdir -p "$scratch/$key"
+            echo "$key=$scratch/$key" >> "$GITHUB_ENV"
+          done
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Test offline release validators
+        run: python -m unittest tests.test_ely_oauth_release tests.test_launcher_package
+      - name: Require a valid public Ely.by Desktop registration
+        run: python tools/check_ely_oauth.py
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Restore Cargo dependencies and build cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            launcher -> target
+          shared-key: kng-client-linux-${{ env.GAME_PROFILE }}
+          cache-bin: true
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Linux build and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev libudev-dev libssl-dev pkg-config patchelf flatpak flatpak-builder appstream-compose desktop-file-utils
+      - name: Check public files
+        run: python tools/check_public_tree.py
+      - name: Test launcher
+        run: cargo test --manifest-path launcher/Cargo.toml --release --locked --lib --bins
+      - name: Build launcher and matching client
+        run: |
+          cargo build --manifest-path launcher/Cargo.toml --release --locked --bin horizon-launcher
+          cargo build --profile "$GAME_PROFILE" --locked -p horizon-game --bin horizon-client
+          python tools/check_imports.py "target/$GAME_PROFILE/horizon-client"
+      - name: Package Linux archive and AppImage
+        run: |
+          set -euo pipefail
+          folder=dist/Elyhorizon
+          mkdir -p "$folder"
+          install -m755 launcher/target/release/horizon-launcher "target/$GAME_PROFILE/horizon-client" "$folder/"
+          cp LICENSE THIRD_PARTY_NOTICES.md docs/elyby-account.md "$folder/"
+          cp packaging/linux/elyhorizon-readme.txt "$folder/README.txt"
+          tar -C dist -czf "dist/Elyhorizon-$VERSION-linux-x86_64.tar.gz" Elyhorizon
+          bash packaging/linux/appimage.sh launcher/target/release/horizon-launcher "$VERSION" dist "target/$GAME_PROFILE/horizon-client"
+      - name: Verify packaged Linux executables and embedded authentication
+        run: |
+          set -euo pipefail
+          extracted=$(mktemp -d)
+          tar -xzf "dist/Elyhorizon-$VERSION-linux-x86_64.tar.gz" -C "$extracted"
+          for binary in horizon-launcher horizon-client; do
+            cmp "dist/Elyhorizon/$binary" "$extracted/Elyhorizon/$binary"
+          done
+          "$extracted/Elyhorizon/horizon-launcher" --version
+          "$extracted/Elyhorizon/horizon-client" --help > /dev/null
+          image="$PWD/dist/Elyhorizon-$VERSION-linux-x86_64.AppImage"
+          expected="$HORIZON_ELY_CLIENT_ID"
+          unset HORIZON_ELY_CLIENT_ID HORIZON_ELY_CLIENT_SECRET HORIZON_ELY_REDIRECT_URI
+          export HORIZON_LAUNCHER_HOME="$(mktemp -d)"
+          "$extracted/Elyhorizon/horizon-launcher" --json account ely-status > archive-auth.json
+          "$image" --appimage-extract-and-run --json account ely-status > appimage-auth.json
+          for result in archive-auth.json appimage-auth.json; do
+            jq -e --arg id "$expected" '.client_id == $id and .bundled_client_id == $id and .flow == "authorization_code_pkce" and .client_secret_required == false' "$result"
+          done
+          # Check that the AppImage really contains the matching client, beside the launcher.
+          appdir=$(mktemp -d)
+          (cd "$appdir" && "$image" --appimage-extract > /dev/null)
+          "$appdir/squashfs-root/usr/bin/horizon-client" --help > /dev/null
+          cp "target/$GAME_PROFILE/horizon-client" "$extracted/patched-client"
+          patchelf --set-rpath '$ORIGIN/../lib' "$extracted/patched-client"
+          cmp "$extracted/patched-client" "$appdir/squashfs-root/usr/bin/horizon-client"
+          python tools/check_launcher_package.py --launcher "$extracted/Elyhorizon/horizon-launcher" --client "$extracted/Elyhorizon/horizon-client" --client-id "$expected"
+          python tools/check_launcher_package.py --launcher "$image" --appimage --client "$appdir/squashfs-root/usr/bin/horizon-client" --client-id "$expected"
+      - name: Check AppImage startup on Arch Linux
+        run: |
+          set -euo pipefail
+          export EXPECTED_CLIENT_ID="$HORIZON_ELY_CLIENT_ID"
+          docker run --rm -v "$PWD/dist:/dist:ro" -e VERSION -e EXPECTED_CLIENT_ID archlinux:base bash -euc '
+            pacman -Syu --noconfirm --needed alsa-lib systemd-libs dbus libglvnd vulkan-icd-loader jq
+            scratch=$(mktemp -d)
+            for key in HORIZON_HOME HORIZON_LAUNCHER_HOME XDG_DATA_HOME XDG_CONFIG_HOME HORIZON_LAUNCHER_TRASH HORIZON_LAUNCHER_CLIPBOARD HORIZON_LAUNCHER_DESKTOP; do
+              mkdir -p "$scratch/$key"
+              export "$key=$scratch/$key"
+            done
+            export HORIZON_LAUNCHER_NO_SELF_UPDATE=1 HORIZON_NO_AUDIO=1
+            image="/dist/Elyhorizon-$VERSION-linux-x86_64.AppImage"
+            "$image" --appimage-extract-and-run --version
+            "$image" --appimage-extract-and-run --json account ely-status > "$scratch/auth.json"
+            jq -e --arg id "$EXPECTED_CLIENT_ID" ".bundled_client_id == \$id and .flow == \"authorization_code_pkce\" and .client_secret_required == false" "$scratch/auth.json"
+            cd "$scratch"
+            "$image" --appimage-extract > /dev/null
+            ./squashfs-root/usr/bin/horizon-client --help > /dev/null
+          '
+      - name: Build and verify Flatpak
+        run: |
+          set -euo pipefail
+          app=io.github.kkerneldev.Elyhorizon
+          desktop-file-validate "packaging/flatpak/$app.desktop"
+          bash packaging/flatpak/package.sh launcher/target/release/horizon-launcher "target/$GAME_PROFILE/horizon-client" "$VERSION" dist
+          flatpak install --user --noninteractive --bundle "dist/Elyhorizon-$VERSION-linux-x86_64.flatpak"
+          # Read the embedded ID and use fresh sandbox state for both executables.
+          args=(--unset-env=HORIZON_ELY_CLIENT_ID --unset-env=HORIZON_ELY_CLIENT_SECRET --unset-env=HORIZON_ELY_REDIRECT_URI)
+          for key in HORIZON_HOME HORIZON_LAUNCHER_HOME HORIZON_LAUNCHER_TRASH HORIZON_LAUNCHER_CLIPBOARD HORIZON_LAUNCHER_DESKTOP; do
+            args+=("--unset-env=$key")
+          done
+          flatpak run "${args[@]}" "$app" --version | grep '^horizon-launcher '
+          flatpak run "${args[@]}" "$app" --json account ely-status |
+            jq -e --arg id "$HORIZON_ELY_CLIENT_ID" '.client_id == $id and .bundled_client_id == $id and .flow == "authorization_code_pkce" and .code_challenge_method == "S256" and .client_secret_required == false'
+          flatpak run "${args[@]}" "$app" --json account list |
+            jq -e '.accounts == [] and .can_play == false'
+          flatpak run "${args[@]}" --command=sh "$app" -ec 'cd "$(mktemp -d)"; /app/bin/horizon-client --game-dir "$PWD" --help' > /dev/null
+      - name: Checksum Linux release files
+        run: |
+          cd dist
+          sha256sum *.tar.gz *.AppImage *.flatpak > SHA256SUMS-linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kng-client-linux-x86_64
+          path: |
+            dist/*.tar.gz
+            dist/*.AppImage
+            dist/*.flatpak
+            dist/SHA256SUMS-linux
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    if: false
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-15
+          - arch: x64
+            os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_BUILD_JOBS: '2'
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+      HORIZON_ELY_CLIENT_ID: ${{ vars.HORIZON_ELY_CLIENT_ID }}
+      HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
+      HORIZON_TELEMETRY_URL: 'off'
+      HORIZON_LAUNCHER_NO_SELF_UPDATE: '1'
+      HORIZON_NO_AUDIO: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Version and isolated test homes
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version=$INPUT_VERSION
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              version=${GITHUB_REF_NAME#kng-client-v}
+            else version="0.0.0-ci.$GITHUB_RUN_NUMBER"; fi
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || { echo '::error::Invalid release version'; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "HORIZON_LAUNCHER_VERSION=$version" >> "$GITHUB_ENV"
+          echo "HORIZON_LAUNCHER_TAG=kng-client-v$version" >> "$GITHUB_ENV"
+          echo "HORIZON_VERSION=$version" >> "$GITHUB_ENV"
+          scratch=$(mktemp -d)
+          for key in HORIZON_HOME HORIZON_LAUNCHER_HOME XDG_DATA_HOME XDG_CONFIG_HOME HORIZON_LAUNCHER_TRASH HORIZON_LAUNCHER_CLIPBOARD HORIZON_LAUNCHER_DESKTOP; do
+            mkdir -p "$scratch/$key"
+            echo "$key=$scratch/$key" >> "$GITHUB_ENV"
+          done
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Test offline release validators
+        run: python -m unittest tests.test_ely_oauth_release tests.test_launcher_package
+      - name: Require a valid public Ely.by Desktop registration
+        run: python tools/check_ely_oauth.py
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Restore Cargo dependencies and build cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            launcher -> target
+          shared-key: kng-client-macos-${{ matrix.arch }}-${{ env.GAME_PROFILE }}
+          cache-bin: true
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Test and build launcher with runtime Metal shaders
+        run: |
+          cargo test --manifest-path launcher/Cargo.toml --release --locked --features gpui_platform/runtime_shaders --lib --bins
+          cargo build --manifest-path launcher/Cargo.toml --release --locked --features gpui_platform/runtime_shaders --bin horizon-launcher
+          cargo build --profile "$GAME_PROFILE" --locked -p horizon-game --bin horizon-client
+      - name: Require system-only dynamic libraries
+        run: |
+          for binary in launcher/target/release/horizon-launcher "target/$GAME_PROFILE/horizon-client"; do
+            others=$(otool -L "$binary" | tail -n +2 | awk '{print $1}' | grep -v -E '^(/usr/lib/|/System/Library/)' || true)
+            [[ -z "$others" ]] || { echo "::error::$binary links non-system libraries: $others"; exit 1; }
+          done
+      - name: Package Elyhorizon app, ZIP and DMG
+        run: bash packaging/macos/elyhorizon.sh launcher/target/release/horizon-launcher "target/$GAME_PROFILE/horizon-client" "$VERSION" dist '${{ matrix.arch }}'
+      - name: Verify mounted installer and embedded authentication
+        run: |
+          set -euo pipefail
+          base="Elyhorizon-$VERSION-macos-${{ matrix.arch }}"
+          extracted=$(mktemp -d)
+          ditto -x -k "dist/$base.zip" "$extracted"
+          codesign --verify --deep --strict "$extracted/Elyhorizon.app"
+          mountpoint=$(mktemp -d)
+          hdiutil attach "dist/$base.dmg" -mountpoint "$mountpoint" -nobrowse -readonly
+          trap 'hdiutil detach "$mountpoint"' EXIT
+          installed=$(mktemp -d)
+          ditto "$mountpoint/Elyhorizon.app" "$installed/Elyhorizon.app"
+          codesign --verify --deep --strict "$installed/Elyhorizon.app"
+          for binary in horizon-launcher horizon-client; do
+            cmp "$extracted/Elyhorizon.app/Contents/MacOS/$binary" "$installed/Elyhorizon.app/Contents/MacOS/$binary"
+          done
+          expected="$HORIZON_ELY_CLIENT_ID"
+          unset HORIZON_ELY_CLIENT_ID HORIZON_ELY_CLIENT_SECRET HORIZON_ELY_REDIRECT_URI
+          export HORIZON_LAUNCHER_HOME="$(mktemp -d)"
+          "$installed/Elyhorizon.app/Contents/MacOS/horizon-launcher" --json account ely-status > macos-auth.json
+          jq -e --arg id "$expected" '.client_id == $id and .bundled_client_id == $id and .flow == "authorization_code_pkce" and .client_secret_required == false' macos-auth.json
+          "$installed/Elyhorizon.app/Contents/MacOS/horizon-client" --help > /dev/null
+          python tools/check_launcher_package.py --launcher "$installed/Elyhorizon.app/Contents/MacOS/horizon-launcher" --client "$installed/Elyhorizon.app/Contents/MacOS/horizon-client" --client-id "$expected"
+      - name: Checksum macOS release files
+        run: |
+          cd dist
+          shasum -a 256 *.zip *.dmg > SHA256SUMS-macos-${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kng-client-macos-${{ matrix.arch }}
+          path: |
+            dist/*.zip
+            dist/*.dmg
+            dist/SHA256SUMS-macos-*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    needs: [build, linux, macos]
+    if: always() && ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.publish)) && needs.build.result == 'success' && (needs.linux.result == 'success' || needs.linux.result == 'skipped') && (needs.macos.result == 'success' || needs.macos.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.build.outputs.tag }}
+      VERSION: ${{ needs.build.outputs.version }}
+      COMMIT: ${{ needs.build.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: kng-client-*
+          merge-multiple: true
+          path: dist
+      - name: Combine platform checksums
+        run: |
+          shopt -s nullglob
+          sed -i 's/\r$//' dist/SHA256SUMS
+          for sums in dist/SHA256SUMS-*; do cat "$sums" >> dist/SHA256SUMS; rm "$sums"; done
+      - name: Verify archive checksum
+        working-directory: dist
+        run: sha256sum --check SHA256SUMS
+      - name: Create or verify the release tag
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const tag = process.env.TAG;
+            const sha = process.env.COMMIT;
+            try {
+              await github.rest.git.getRef({ owner, repo, ref: `tags/${tag}` });
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              await github.rest.git.createRef({ owner, repo, ref: `refs/tags/${tag}`, sha });
+            }
+            const commit = await github.rest.repos.getCommit({ owner, repo, ref: tag });
+            if (commit.data.sha !== sha) {
+              throw new Error('The release tag points to another commit; choose a new version.');
+            }
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          printf 'Windows x64 only: download the KNG-Client-%s-windows-x64-setup.exe installer and run it.\nThe installer includes the launcher and matching Horizon client; administrator access is not required.\nA portable ZIP is also available. Keep both executables together.\n\nBrowser sign-in uses public Desktop OAuth with S256 PKCE; no client secret is included or required.\nSHA256SUMS contains the package checksums. Minecraft game files are downloaded or prepared at runtime.\n' "$VERSION" > notes.md
+          if [[ -f "docs/releases/elyhorizon-$VERSION.md" ]]; then
+            cp "docs/releases/elyhorizon-$VERSION.md" notes.md
+          fi
+          options=(--latest)
+          if [[ "$VERSION" == *-* ]]; then options=(--latest=false --prerelease); fi
+          shopt -s nullglob
+          assets=(dist/*.zip dist/*.tar.gz dist/*.AppImage dist/*.flatpak dist/*.dmg dist/SHA256SUMS)
+          setup="dist/KNG-Client-$VERSION-windows-x64-setup.exe"
+          if [[ -f "$setup" ]]; then assets+=("$setup"); fi
+          gh release create "$TAG" "${assets[@]}" --verify-tag \
+            --title "KNG Client $VERSION" --notes-file notes.md --draft "${options[@]}"
+          gh release edit "$TAG" --draft=false "${options[@]}"

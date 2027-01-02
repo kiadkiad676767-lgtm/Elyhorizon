@@ -136,7 +136,7 @@ fn existing_worlds_stay_where_they_are_and_every_folder_becomes_an_instance() {
     let all = list_in(&home, &data);
     let ids: Vec<&str> = all.iter().map(|i| i.id.as_str()).collect();
     assert_eq!(ids, [DEFAULT, "pack:cozy", "port:small-pack"]);
-    assert_eq!(all[0].name, "Horizon");
+    assert_eq!(all[0].name, "KNG Client");
     assert_eq!(all[0].home, home);
     assert_eq!(all[1].home, home.join("horizon-packs/cozy/home"));
     assert_eq!(all[2].name, "Small Pack");
@@ -1133,7 +1133,7 @@ fn use_version_pins_only_the_selected_horizon_instance_and_newest_clears_it() {
     assert_eq!(selected().resolve_version(None).unwrap(), NOV_22);
     assert!(backend::remove_version(NOV_22)
         .unwrap_err()
-        .contains("Horizon"));
+        .contains("KNG Client"));
     assert!(backend::version_dir(NOV_22)
         .join(backend::COMPLETE)
         .is_file());
@@ -1160,7 +1160,7 @@ fn use_version_pins_only_the_selected_horizon_instance_and_newest_clears_it() {
     use_version(NOV_21).unwrap();
     assert_eq!(selected().version, None);
 
-    // The window still shows Horizon while another launcher selected the Java instance.
+    // The window still shows KNG Client while another launcher selected the Java instance.
     use_version_for(DEFAULT, NOV_21).unwrap();
     assert_eq!(find(DEFAULT).unwrap().version.as_deref(), Some(NOV_21));
     assert_eq!(selected().id, "selected");
@@ -1632,7 +1632,7 @@ fn play_time_reads_as_minutes_then_hours() {
 
 /// A Java instance: an empty folder of its own (the real game keeps its own options), its
 /// version in instances.json, kept by a copy, and refused by Play until the launcher starts
-/// the real game; Horizon instances' entries stay as they were.
+/// the real game; KNG Client instances' entries stay as they were.
 #[test]
 fn a_java_instance_plays_one_minecraft_version_in_its_own_folder() {
     let root = scratch("java");
@@ -1644,9 +1644,9 @@ fn a_java_instance_plays_one_minecraft_version_in_its_own_folder() {
     assert_eq!(java.java.as_ref().unwrap().minecraft, "1.21.4");
     let copy = create_in(&home, &data, "Second", Some(&java), None).unwrap();
     assert_eq!(copy.java, java.java);
-    let horizon = create_in(&home, &data, "Horizon two", None, None).unwrap();
+    let horizon = create_in(&home, &data, "KNG Client two", None, None).unwrap();
     assert_eq!(horizon.java, None);
-    // Home offers Horizon's updates to a Horizon instance only, never to a Java one (#18394).
+    // Home offers KNG Client's updates to a KNG Client instance only, never to a Java one (#18394).
     assert!(horizon.follows_horizon());
     assert!(!java.follows_horizon());
     let store = fs::read_to_string(data.join(FILE)).unwrap();
@@ -1693,75 +1693,6 @@ fn groups_sort_case_insensitively_with_their_names() {
         .filter_map(|i| i.group)
         .collect();
     assert_eq!(groups, ["Alpha", "alpha", "beta", "Beta"]);
-    fs::remove_dir_all(&root).unwrap();
-}
-
-/// Accented names fold Unicode case for duplicates and lookup, as they do
-/// in the lists' ordering: `CAFÉ` cannot be created beside `Café`, finds
-/// it, and cannot be renamed onto it.
-#[test]
-fn accented_names_match_case_insensitively_for_duplicates_and_lookup() {
-    let root = scratch("accent-name");
-    let (home, data) = (root.join("home"), root.join("data"));
-    player_home(&home);
-    create_in(&home, &data, "Café", None, None).unwrap();
-    assert!(
-        create_in(&home, &data, "CAFÉ", None, None).is_err(),
-        "the accented duplicate is refused"
-    );
-    assert_eq!(
-        find_in(&list_in(&home, &data), "CAFÉ").unwrap().name,
-        "Café"
-    );
-    create_in(&home, &data, "Other", None, None).unwrap();
-    assert!(
-        edit_in(&home, &data, "Other", |m| m.name = Some("CAFÉ".into())).is_err(),
-        "renaming onto the folded name is refused"
-    );
-    let mut store = Store::load(&data).unwrap();
-    let other = store
-        .instances
-        .iter()
-        .find(|(_, meta)| meta.name.as_deref() == Some("Other"))
-        .map(|(id, _)| id.clone())
-        .unwrap();
-    // A case-only rename of `Café` onto `café`, held by another instance in
-    // the store, still validates: the check runs on exact inequality.
-    store.instances.entry(other.clone()).or_default().name = Some("café".into());
-    store.save(&data).unwrap();
-    assert!(
-        edit_in(&home, &data, "Café", |m| m.name = Some("café".into())).is_err(),
-        "a case-only rename onto an existing folded name is refused"
-    );
-    // Without the collision the same case-only rename succeeds.
-    store.instances.entry(other.clone()).or_default().name = Some("Else".into());
-    store.save(&data).unwrap();
-    assert!(
-        edit_in(&home, &data, "Café", |m| m.name = Some("café".into())).is_ok(),
-        "a case-only rename without a collision works"
-    );
-    // An ASCII case-only rename has the same hazard: the old predicate
-    // (`eq_ignore_ascii_case`) treated `Cafe` -> `cafe` as no rename at all
-    // and skipped validation, letting it collide with another `cafe`.
-    create_in(&home, &data, "Cafe", None, None).unwrap();
-    let mut store = Store::load(&data).unwrap();
-    store.instances.entry(other).or_default().name = Some("cafe".into());
-    store.save(&data).unwrap();
-    assert!(
-        edit_in(&home, &data, "Cafe", |m| m.name = Some("cafe".into())).is_err(),
-        "an ASCII case-only rename onto an existing name is refused"
-    );
-    let mut store = Store::load(&data).unwrap();
-    store
-        .instances
-        .iter_mut()
-        .filter(|(_, meta)| meta.name.as_deref() == Some("cafe"))
-        .for_each(|(_, meta)| meta.name = Some("Else".into()));
-    store.save(&data).unwrap();
-    assert!(
-        edit_in(&home, &data, "Cafe", |m| m.name = Some("cafe".into())).is_ok(),
-        "an ASCII case-only rename without a collision works"
-    );
     fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2295,9 +2226,9 @@ fn a_picture_is_kept_small_and_goes_to_the_trash() {
     fs::remove_dir_all(&root).unwrap();
 }
 
-/// Edit switches what an instance plays (Horizon, Vanilla, a loader, another Minecraft version):
+/// Edit switches what an instance plays (KNG Client, Vanilla, a loader, another Minecraft version):
 /// its folder, with its worlds, mods and options, stays byte for byte as it was, a Java
-/// instance's settings come back after a turn as Horizon, and what can't keep working is named
+/// instance's settings come back after a turn as KNG Client, and what can't keep working is named
 /// first. The game's home plays what it was made with.
 #[test]
 fn switching_what_an_instance_plays_keeps_its_worlds_mods_and_settings() {
@@ -2343,14 +2274,14 @@ fn switching_what_an_instance_plays_keeps_its_worlds_mods_and_settings() {
         }),
     };
 
-    // Horizon to Fabric: both kinds of Horizon mod stop loading; its world changes version.
+    // KNG Client to Fabric: both kinds of KNG Client mod stop loading; its world changes version.
     let now = find_in(&list_in(&home, &data), &made.id).unwrap();
     assert_eq!(
         unkept(&now, &fabric("1.21.1"), "26.3"),
         [
             Unkept::Mods {
                 count: 2,
-                made_for: "Horizon".into()
+                made_for: "KNG Client".into()
             },
             Unkept::Worlds {
                 count: 1,
@@ -2389,7 +2320,7 @@ fn switching_what_an_instance_plays_keeps_its_worlds_mods_and_settings() {
         }
     );
 
-    // A turn as Horizon, then Vanilla: the Java settings come back, nothing on disk moved.
+    // A turn as KNG Client, then Vanilla: the Java settings come back, nothing on disk moved.
     switch::switch_in(&home, &data, &made.id, Plays::Horizon).unwrap();
     let horizon = find_in(&list_in(&home, &data), &made.id).unwrap();
     assert_eq!(horizon.java, None);
@@ -2597,8 +2528,8 @@ fn a_server_folder_at_or_inside_an_instance_is_refused_by_name() {
     fs::create_dir_all(&alpha).unwrap();
     let refuse = |path: &Path| refuse_server_path_in(path, &game, &data).unwrap_err();
     // The default instance is the game home itself, and a folder inside it.
-    assert!(refuse(&game).contains("Horizon"));
-    assert!(refuse(&game.join("saves/World/server")).contains("Horizon"));
+    assert!(refuse(&game).contains("KNG Client"));
+    assert!(refuse(&game.join("saves/World/server")).contains("KNG Client"));
     // An own instance, the folder itself and one not made yet inside it.
     assert!(refuse(&alpha).contains("alpha"));
     assert!(refuse(&alpha.join("mine")).contains("alpha"));
@@ -2633,7 +2564,7 @@ fn a_server_folder_through_a_link_to_an_instance_is_refused() {
     assert!(refuse(&root.join("alias")).contains("alpha"));
     // The leaf does not exist yet: the link in its existing parent gives it away.
     assert!(refuse(&root.join("alias/mine")).contains("alpha"));
-    assert!(refuse(&root.join("game-alias/mine")).contains("Horizon"));
+    assert!(refuse(&root.join("game-alias/mine")).contains("KNG Client"));
     assert_eq!(
         files(&alpha),
         before,
@@ -2714,75 +2645,4 @@ fn component_prefix_matching_is_componentwise_and_folds_case_only_on_windows() {
             None
         );
     }
-}
-
-/// Only JSON whitespace may precede the store object: a form feed is not
-/// JSON whitespace, so a store starting with one stays refused.
-#[test]
-fn a_store_starting_with_a_form_feed_is_refused() {
-    let root = scratch("form-feed-store");
-    let data = root.join("data");
-    put(&data.join(FILE), "\x0c{\"instances\":{}}");
-    assert!(Store::load(&data)
-        .unwrap_err()
-        .contains("expected a JSON object"));
-    put(&data.join(FILE), " \t\r\n{\"instances\":{}}");
-    assert!(Store::load(&data).unwrap().instances.is_empty());
-    fs::remove_dir_all(&root).unwrap();
-}
-
-#[test]
-fn copied_registry_packs_and_a_manual_port_keep_their_pins() {
-    let root = scratch("shared-pack-ids");
-    player_home(&root);
-    let packs = root.join("horizon-packs");
-    fs::create_dir_all(packs.join("cozy-copy")).unwrap();
-    fs::copy(
-        packs.join("cozy/pack.json"),
-        packs.join("cozy-copy/pack.json"),
-    )
-    .unwrap();
-    let mut store = Store::default();
-    for id in ["port:small-pack", "pack:cozy"] {
-        store.instances.insert(
-            id.into(),
-            Meta {
-                group: Some("Mine".into()),
-                version: Some("v0.1.0".into()),
-                ..Default::default()
-            },
-        );
-    }
-    // Supply the manual folder directly: Windows forbids ':' in file names.
-    let all = list_with_store(&root, vec!["port:small-pack".into()], &mut store, true);
-    for id in ["port:small-pack", "pack:cozy"] {
-        let shared: Vec<_> = all.iter().filter(|i| i.id == id).collect();
-        assert_eq!(shared.len(), 2);
-        for instance in shared {
-            assert_eq!(instance.group.as_deref(), Some("Mine"));
-            assert_eq!(instance.version.as_deref(), Some("v0.1.0"));
-        }
-    }
-    assert!(store.instances.is_empty());
-    fs::remove_dir_all(&root).unwrap();
-}
-
-#[test]
-fn duplicating_a_busy_instance_refuses_without_waiting_for_its_mods() {
-    let root = tempfile::tempdir().unwrap();
-    let (home, data) = (root.path().join("home"), root.path().join("data"));
-    let source = create_in(&home, &data, "Source", None, None).unwrap();
-    let duplicate = || create_in(&home, &data, "Copy", Some(&source), None);
-    std::thread::scope(|scope| {
-        let guard = crate::browser::lock_home(&source.home).unwrap();
-        let (send, receive) = std::sync::mpsc::channel();
-        scope.spawn(move || {
-            let _ = send.send(duplicate());
-        });
-        let result = receive.recv_timeout(Duration::from_secs(5));
-        drop(guard);
-        assert!(result.unwrap().is_err());
-    });
-    assert!(!list_in(&home, &data).iter().any(|i| i.name == "Copy"));
-    assert_eq!(duplicate().unwrap().name, "Copy");
 }

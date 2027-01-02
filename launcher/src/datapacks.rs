@@ -4,10 +4,9 @@
 //! older world's `datapacks.json` standing for it while that file is there), when the world
 //! opens or on `/reload`, so adding one is copying it in.
 use crate::packs::{entry, plain};
-use crate::worlds::{self, WorldLock};
 use horizon_platform::world::nbt::{self, Limits, Tag};
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 const SETTINGS: &str = "datapacks.json";
@@ -221,12 +220,7 @@ pub fn add(world: &Path, file: &Path) -> Result<DataPack, String> {
 /// Drops `file/<name>` from the saved selection — both lists of the legacy
 /// `datapacks.json` and of level.dat's `DataPacks` — when it is there, so a
 /// pack taken out (or put back under the same name) does not stay listed.
-/// Without a `lock` the game has the world open and the lists are its own: it
-/// writes them, and everything else in level.dat, each time it saves.
-fn forget(world: &Path, file: &str, lock: Option<WorldLock>) -> Result<(), String> {
-    let Some(_lock) = lock else {
-        return Ok(());
-    };
+fn forget(world: &Path, file: &str) -> Result<(), String> {
     let id = format!("file/{file}");
     let mut s = settings(world);
     let mut changed = false;
@@ -239,8 +233,7 @@ fn forget(world: &Path, file: &str, lock: Option<WorldLock>) -> Result<(), Strin
     }
     if changed {
         let text = serde_json::to_string_pretty(&s).unwrap();
-        worlds::replace_file(&world.join(SETTINGS), text.as_bytes())
-            .map_err(|e| format!("{SETTINGS}: {e}"))?;
+        fs::write(world.join(SETTINGS), text).map_err(|e| format!("{SETTINGS}: {e}"))?;
     }
     forget_in_level_dat(world, &id)
 }
@@ -248,6 +241,7 @@ fn forget(world: &Path, file: &str, lock: Option<WorldLock>) -> Result<(), Strin
 /// Drops `id` from level.dat's `DataPacks` lists; a level.dat that can't be
 /// read (or has no such lists) is left as it is, as `worlds::rename_level` does.
 fn forget_in_level_dat(world: &Path, id: &str) -> Result<(), String> {
+    let dat = world.join("level.dat");
     let Some(mut root) = level_dat(world) else {
         return Ok(());
     };
@@ -265,7 +259,19 @@ fn forget_in_level_dat(world: &Path, id: &str) -> Result<(), String> {
     if !changed {
         return Ok(());
     }
-    worlds::write_level_dat(&world.join("level.dat"), root).map_err(|e| format!("level.dat: {e}"))
+    let bytes = nbt::write_named(
+        &nbt::NamedTag {
+            name: "".into(),
+            tag: root,
+        },
+        Limits::default(),
+    )
+    .map_err(|e| format!("level.dat: {e}"))?;
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gz.write_all(&bytes)
+        .map_err(|e| format!("level.dat: {e}"))?;
+    fs::write(&dat, gz.finish().map_err(|e| format!("level.dat: {e}"))?)
+        .map_err(|e| format!("level.dat: {e}"))
 }
 
 /// The data pack a command names: its file name, with or without `.zip`.
@@ -342,7 +348,7 @@ const WORLDGEN_READ: [&str; 14] = [
 /// A data pack's files by kind (`function`, `worldgen`, `item tag`...), with how many each.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Coverage {
-    /// What Horizon runs.
+    /// What KNG Client runs.
     pub read: Vec<(String, usize)>,
     /// What it doesn't read yet.
     pub unread: Vec<(String, usize)>,
@@ -352,7 +358,7 @@ impl Coverage {
     /// "Runs its 12 functions, 1 predicate. Not read yet: 40 worldgen, 3 recipes."
     pub fn summary(&self) -> String {
         let runs = match self.read.is_empty() {
-            true => "Nothing in it runs in Horizon yet.".to_string(),
+            true => "Nothing in it runs in KNG Client yet.".to_string(),
             false => format!("Runs its {}.", counts(&self.read)),
         };
         match self.unread.is_empty() {
@@ -361,7 +367,7 @@ impl Coverage {
         }
     }
 
-    /// "1077 worldgen, 653 loot tables, 16 recipes": what Horizon doesn't read yet, the six
+    /// "1077 worldgen, 653 loot tables, 16 recipes": what KNG Client doesn't read yet, the six
     /// biggest kinds and how many other kinds.
     pub fn not_read(&self) -> String {
         let mut biggest = self.unread.clone();

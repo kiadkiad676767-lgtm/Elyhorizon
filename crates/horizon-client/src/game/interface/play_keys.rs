@@ -3,38 +3,48 @@ use super::inventory_input::drop_whole_stack;
 use super::*;
 use winit::event::MouseButton;
 
-impl Game<'_> {
-    /// Opens the player's own inventory (`Screen::Creative` in creative mode,
-    /// `Screen::Inventory` otherwise), refreshing creative tabs and saved
-    /// hotbars when creative.
-    pub(super) fn open_player_inventory(&mut self) {
-        self.open_player_inventory_inner(false);
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KingModulesAction {
+    Open,
+    Close,
+    None,
+}
 
-    /// Direct variant for `ScreenOpening::Vanilla(ScreenTarget::Inventory)`:
-    /// closes any open server/container menu first and applies the inventory
-    /// screen without re-firing `screen_opening`.
-    pub(super) fn open_player_inventory_direct(&mut self) {
-        self.close_container();
-        self.open_player_inventory_inner(true);
+fn king_modules_action(
+    screen: Screen,
+    title: bool,
+    options_page: Option<horizon_client::options_ui::Page>,
+    raw: KeyCode,
+) -> KingModulesAction {
+    if raw != KeyCode::ShiftRight {
+        return KingModulesAction::None;
     }
-
-    fn open_player_inventory_inner(&mut self, direct: bool) {
-        if self.creative {
-            if direct {
-                self.apply_screen_with_mod_book(Screen::Creative, None);
-            } else {
-                self.set_screen(Screen::Creative);
-            }
-            self.refresh_creative_tabs();
-            self.creative_screen.reopen();
-            self.refresh_saved_hotbars();
-        } else if direct {
-            self.apply_screen_with_mod_book(Screen::Inventory, None);
-        } else {
-            self.set_screen(Screen::Inventory);
+    match screen {
+        Screen::Playing if !title => KingModulesAction::Open,
+        Screen::Options if options_page == Some(horizon_client::options_ui::Page::KingModules) => {
+            KingModulesAction::Close
         }
-        self.capture(false);
+        _ => KingModulesAction::None,
+    }
+}
+
+impl Game<'_> {
+    pub(super) fn right_shift_modules_key(
+        &mut self,
+        key: KeyCode,
+        pressed: bool,
+        repeat: bool,
+    ) -> Result<bool> {
+        let options_page = (self.screen == Screen::Options).then(|| self.ui.options.page());
+        if king_modules_action(self.screen, self.title.is_some(), options_page, key)
+            == KingModulesAction::None
+        {
+            return Ok(false);
+        }
+        if pressed && !repeat {
+            self.key_pressed(key, key)?;
+        }
+        Ok(true)
     }
 
     /// A key press while a world is open (keyboard or control socket). `key`
@@ -43,11 +53,27 @@ impl Game<'_> {
     /// `Screen.keyPressed` hears the raw one, and only a raw key settles what
     /// the container's hotbar keys are now (`checkHotbarKeyPressed`).
     pub(super) fn key_pressed(&mut self, key: KeyCode, raw: KeyCode) -> Result<()> {
-        self.dispatch_key_press(key, raw).map(|_| ())
-    }
-
-    /// Reports whether the container used the press, ending physical-key dispatch.
-    pub(super) fn dispatch_key_press(&mut self, key: KeyCode, raw: KeyCode) -> Result<bool> {
+        let options_page = (self.screen == Screen::Options).then(|| self.ui.options.page());
+        let modules_action =
+            king_modules_action(self.screen, self.title.is_some(), options_page, raw);
+        match modules_action {
+            KingModulesAction::Open => {
+                self.release_use_for_keybind_screen();
+                self.open_options_at(false, horizon_client::options_ui::Page::KingModules);
+                self.capture(false);
+            }
+            KingModulesAction::Close => {
+                self.settings.save(&Self::options_path());
+                self.settings.keys.sync_action_bindings();
+                self.apply_settings();
+                self.set_screen(Screen::Playing);
+                self.capture(true);
+            }
+            KingModulesAction::None => {}
+        }
+        if modules_action != KingModulesAction::None {
+            return Ok(());
+        }
         self.direct_craft_stop();
         if self.screen == Screen::Playing && self.replay.playing() {
             self.replay_key(key);
@@ -397,6 +423,41 @@ impl Game<'_> {
         self.player_on_equip("offhand", old_off, offhand.as_ref());
         self.player_on_equip("mainhand", old_main, main.as_ref());
         self.stop_active_item_use();
+    }
+}
+
+#[cfg(test)]
+mod king_modules_key_tests {
+    use super::*;
+
+    #[test]
+    fn right_shift_opens_and_closes_only_the_modules_menu() {
+        assert_eq!(
+            king_modules_action(Screen::Playing, false, None, KeyCode::ShiftRight,),
+            KingModulesAction::Open,
+        );
+        assert_eq!(
+            king_modules_action(
+                Screen::Options,
+                false,
+                Some(horizon_client::options_ui::Page::KingModules),
+                KeyCode::ShiftRight,
+            ),
+            KingModulesAction::Close,
+        );
+        assert_eq!(
+            king_modules_action(
+                Screen::Options,
+                false,
+                Some(horizon_client::options_ui::Page::Main),
+                KeyCode::ShiftRight,
+            ),
+            KingModulesAction::None,
+        );
+        assert_eq!(
+            king_modules_action(Screen::Playing, true, None, KeyCode::ShiftRight),
+            KingModulesAction::None,
+        );
     }
 }
 

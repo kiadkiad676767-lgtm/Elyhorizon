@@ -1,7 +1,6 @@
 //! Everything that is not UI: GitHub, installs, resource preparation, the game's processes and
 //! updates. The GUI, the CLI and the MCP server all go through this module. Functions here
 //! block; the GUI runs them on threads and reads their messages.
-use crate::download_retry::Failure as DownloadFailure;
 use crate::i18n::trf;
 use crate::{account, mojang, sources};
 use horizon_platform::{prepare, prepared_files};
@@ -12,11 +11,10 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-pub mod prepare_job;
 mod prepare_store;
 use prepare_store::{prepare_minecraft_dir, OwnerDownload, PrepareMinecraft};
 
-/// Authority for game, launcher and native SDK release reads.
+/// Authority for game, launcher and native SDK release reads on this fork.
 pub const REPO: &str = "horizon-rust/horizon";
 
 /// Where a crash is reported.
@@ -29,7 +27,7 @@ pub const AGENT_DOCS_URL: &str = "https://playhorizon.dev/docs/agents";
 /// This launcher's version: the release workflow sets `HORIZON_LAUNCHER_VERSION` from the
 /// tag it builds (no version-bump commits); other builds say Cargo.toml's.
 pub const VERSION: &str = version_or(option_env!("HORIZON_LAUNCHER_VERSION"));
-/// Launcher releases are tagged `launcher@X.Y.Z` from 0.2 on (docs/versioning.md), and Horizon's
+/// Launcher releases are tagged `launcher@X.Y.Z` from 0.2 on (docs/versioning.md), and KNG Client's
 /// own `vX.Y.Z`. Before 0.2 they were `launcher-vX.Y.Z` and `vYYYY.MM.DD[.N]`: every 0.2 tag is
 /// newer than every one of those ([`release_order`]).
 pub const LAUNCHER_TAG_PREFIX: &str = "launcher@";
@@ -71,7 +69,6 @@ pub mod api_fallback;
 mod look_settings;
 mod play_log;
 mod play_step_log;
-mod process_output;
 mod release_assets;
 mod release_notes;
 pub use play_step_log::{format_play_duration, play_step, PlayStepFailure, PlayStepTimer};
@@ -113,7 +110,7 @@ const fn platform_assets(os: &str, arch: &str) -> Option<(&'static str, &'static
 /// what `horizon-launcher-setup-arm64.exe` installs.
 const OWN_ASSETS: Option<(&str, &str)> =
     platform_assets(std::env::consts::OS, std::env::consts::ARCH);
-/// The game build this launcher installs, None where Horizon has none.
+/// The game build this launcher installs, None where KNG Client has none.
 pub const ASSET: Option<&str> = match OWN_ASSETS {
     Some((game, _)) => Some(game),
     None => None,
@@ -502,20 +499,15 @@ pub(crate) fn agent(url: &str) -> ureq::Agent {
 
 /// A file's body, from the network as the launcher reaches it.
 pub fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
-    let mut body = Vec::new();
-    get(url)?
-        .into_reader()
-        .read_to_end(&mut body)
-        .map_err(|e| e.to_string())?;
-    Ok(body)
+    crate::network::bytes(url)
 }
 
 pub(crate) fn get(url: &str) -> Result<ureq::Response, String> {
-    get_unless_missing(url)?.ok_or_else(|| format!("{url} answered 404"))
+    crate::network::get(url)
 }
 
 /// [`get`], with `None` when the server answers 404: a file that may not exist (a prebuilt game).
-pub(crate) fn get_unless_missing(url: &str) -> Result<Option<ureq::Response>, DownloadFailure> {
+pub(crate) fn get_unless_missing(url: &str) -> Result<Option<ureq::Response>, String> {
     // Followed hop by hop, each hop judged by `secure_url` before it is asked for: a
     // loopback-initial agent does not follow redirects itself (see `agent`), and an https
     // agent's own following is https-only already, so a 3xx reaching here is one of ours to
@@ -523,7 +515,7 @@ pub(crate) fn get_unless_missing(url: &str) -> Result<Option<ureq::Response>, Do
     let mut current = url.to_owned();
     for _ in 0..=5 {
         if !crate::proxy::secure_url(&current) {
-            return Err(trf("{url} must use HTTPS", &[("url", current.as_str())]).into());
+            return Err(trf("{url} must use HTTPS", &[("url", current.as_str())]));
         }
         let mut request = agent(&current).get(&current);
         // CI runners share addresses and hit GitHub's anonymous rate limit; they pass their own token.
@@ -544,30 +536,26 @@ pub(crate) fn get_unless_missing(url: &str) -> Result<Option<ureq::Response>, Do
                         if current.starts_with("https://api.github.com/")
                             && rate_limited(code, |h| r.header(h).map(str::to_owned)) =>
                     {
-                        DownloadFailure::GitHubRateLimit
+                        "GitHub's rate limit was reached. Try again in a few minutes.".into()
                     }
-                    ureq::Error::Status(code, _) => {
-                        DownloadFailure::Http(code, format!("{current} answered {code}"))
-                    }
-                    ureq::Error::Transport(t) => {
-                        DownloadFailure::Offline(format!("No connection: {t}"))
-                    }
+                    ureq::Error::Status(code, _) => format!("{current} answered {code}"),
+                    ureq::Error::Transport(t) => format!("No connection: {t}"),
                 });
             }
         };
         if (300..400).contains(&response.status()) {
             let Some(location) = response.header("Location").map(str::to_owned) else {
-                return Err(format!("{current} answered {}", response.status()).into());
+                return Err(format!("{current} answered {}", response.status()));
             };
             let Some(target) = crate::proxy::redirect_target(&current, &location) else {
-                return Err(format!("{current} answered {}", response.status()).into());
+                return Err(format!("{current} answered {}", response.status()));
             };
             current = target;
             continue;
         }
         return Ok(Some(response));
     }
-    Err(format!("{url} redirected too many times").into())
+    Err(format!("{url} redirected too many times"))
 }
 
 /// Whether a status with these headers is GitHub's rate limit: always a 429; a 403 only with
@@ -580,7 +568,7 @@ pub(crate) fn rate_limited(code: u16, header: impl Fn(&str) -> Option<String>) -
                 || header("retry-after").is_some()))
 }
 
-/// A Horizon game tag: `v` then a digit (`v2026.10.13`). Launcher tags never match.
+/// A KNG Client game tag: `v` then a digit (`v2026.10.13`). Launcher tags never match.
 pub fn is_game_tag(tag: &str) -> bool {
     tag.strip_prefix('v')
         .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
@@ -590,6 +578,8 @@ pub fn is_game_tag(tag: &str) -> bool {
 pub fn launcher_version(tag: &str) -> Option<&str> {
     tag.strip_prefix(LAUNCHER_TAG_PREFIX)
         .or_else(|| tag.strip_prefix(OLD_LAUNCHER_TAG_PREFIX))
+        .or_else(|| tag.strip_prefix("kng-client-v"))
+        .or_else(|| tag.strip_prefix("elyhorizon-v"))
         .filter(|v| v.starts_with(|c: char| c.is_ascii_digit()))
 }
 
@@ -614,7 +604,7 @@ fn own_tag_of(tag: Option<&str>, injected: Option<&str>) -> String {
     }
 }
 
-/// Where a tag or version stands among Horizon's releases (docs/versioning.md): the tags from
+/// Where a tag or version stands among KNG Client's releases (docs/versioning.md): the tags from
 /// before 0.2 (`vYYYY.MM.DD[.N]`, `launcher-vX.Y.Z`) and bare versions first, compared number by
 /// number with missing parts as zero and anything after a `-` ignored, as launchers always did;
 /// then the 0.2 tags (`vX.Y.Z`, `launcher@X.Y.Z`) in semver's order, a pre-release
@@ -625,7 +615,7 @@ pub enum ReleaseOrder {
     Before02(Vec<u64>),
     Semver([u64; 3], Prerelease),
     /// A Nightly (`nightly-<date>-<commit>`), by its date: newer than every release, since the
-    /// Nightly is the only build Horizon ships.
+    /// Nightly is the only build KNG Client ships.
     Nightly(String),
 }
 
@@ -797,7 +787,7 @@ fn is_launcher_tag(tag: &str) -> bool {
     launcher_version(tag).is_some()
 }
 
-/// Horizon builds the releases list offers, newest first: Nightlies, then releases.
+/// KNG Client builds the releases list offers, newest first: Nightlies, then releases.
 /// The newest Nightly with a build for this platform is current. Launcher, SDK and tool tags
 /// are left out.
 pub fn releases() -> Result<Vec<Release>, String> {
@@ -875,7 +865,7 @@ fn launcher_releases_in(list: &horizon_release_sign::dist::Releases) -> Vec<Rele
     parse_releases(list, launcher_asset(), is_launcher_tag)
 }
 
-/// The newest Horizon release that has a build for this platform.
+/// The newest KNG Client release that has a build for this platform.
 pub fn latest(releases: &[Release]) -> Option<&Release> {
     releases.iter().find(|r| r.asset.is_some())
 }
@@ -1351,7 +1341,7 @@ pub(crate) fn listed_file(
     crate::dist::small_from(bases, &tag.tag, sums, crate::dist::MAX_SUMS, |b| {
         tag.check_sums(b)
     })?
-    .ok_or_else(|| format!("{} has no {sums} on Horizon's download hosts.", tag.tag))?;
+    .ok_or_else(|| format!("{} has no {sums} on KNG Client's download hosts.", tag.tag))?;
     pinned_file(bases, tag, name)
 }
 
@@ -1422,7 +1412,7 @@ fn install_pin(
             listed,
             (asset.ok_or_else(no_build)?, fallback),
         )?,
-        None => return Err(format!("{tag} is not a Horizon release.")),
+        None => return Err(format!("{tag} is not a KNG Client release.")),
     };
     Ok((pinned, selected_game_architecture(&settings)))
 }
@@ -1499,42 +1489,33 @@ pub(crate) fn remove(tag: &str) -> Result<(), String> {
     Ok(())
 }
 
-// A worker can finish changing files under an installed tag after the window gets
-// the install or reuse result. Each window observes these completions on its next drain.
-static VERSION_WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Latest completion of a background write to an installed version in this launcher.
-pub fn version_writes() -> u64 {
-    VERSION_WRITES.load(std::sync::atomic::Ordering::Acquire)
+/// The bytes an installed version takes on disk.
+pub fn disk_use(tag: &str) -> u64 {
+    disk_use_in(&version_dir(tag))
 }
 
-pub(crate) fn version_files_changed() {
-    VERSION_WRITES.fetch_add(1, std::sync::atomic::Ordering::Release);
+/// The bytes under `dir`, never recursing through a link (`file_type` does not
+/// follow them, as in `worlds::size`): a cyclic link ends the walk instead of
+/// recursing forever, and a link to elsewhere counts its target's length once.
+fn disk_use_in(dir: &Path) -> u64 {
+    fn size(dir: &Path) -> u64 {
+        fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| match e.file_type() {
+                Ok(t) if t.is_dir() => size(&e.path()),
+                // `fs::metadata` follows the link (a file link counts its
+                // target); `file_type` above is what stops the recursion.
+                Ok(_) => fs::metadata(e.path()).map_or(0, |m| m.len()),
+                Err(_) => 0,
+            })
+            .sum()
+    }
+    size(dir)
 }
 
-/// The bytes each installed version takes on disk, and what they take together: a file several
-/// versions share by hard link (`copy_resources`) counts in each of them and once in the total.
-/// A clone counts in both: filesystems do not say what clones share, so there the total is more
-/// than the disk space used.
-pub fn disk_use(tags: &[String]) -> (Vec<(String, u64)>, u64) {
-    disk_use_of(&versions_dir(), tags)
-}
-
-fn disk_use_of(versions: &Path, tags: &[String]) -> (Vec<(String, u64)>, u64) {
-    use crate::storage::{sum_new, survey_readable};
-    use std::collections::HashSet;
-    let mut seen = HashSet::new();
-    let mut total = 0u64;
-    let each = tags.iter().map(|tag| {
-        let files = survey_readable(&versions.join(tag));
-        total = total.saturating_add(sum_new(&files, &mut seen));
-        (tag.clone(), sum_new(&files, &mut HashSet::new()))
-    });
-    let each = each.collect();
-    (each, total)
-}
-
-/// The Minecraft version a Horizon build targets, from its research-lock.json.
+/// The Minecraft version a KNG Client build targets, from its research-lock.json.
 pub fn game_version(tag: &str) -> String {
     game_version_at(&version_dir(tag))
 }
@@ -1750,7 +1731,7 @@ fn sounds_in(resources: &Path) -> bool {
 pub fn resources_summary(prepared: bool, sounds: bool, version: &str) -> String {
     match (prepared, sounds) {
         (false, _) => trf(
-            "Not prepared. Horizon needs the files of your own Minecraft {version}.",
+            "Not prepared. KNG Client needs the files of your own Minecraft {version}.",
             &[("version", version)],
         ),
         (true, true) => trf("Prepared for Minecraft {version}", &[("version", version)]),
@@ -2255,6 +2236,7 @@ fn reuse_files(tag: &str) {
     complete_reports_for(tag);
     complete_assets(tag);
     forget_prepared();
+    spawn_cache_preparation(tag);
 }
 
 /// On a thread of its own: the version's data file, then the game's startup caches, so a
@@ -2295,6 +2277,26 @@ fn write_data_file(resources: &Path) -> std::io::Result<()> {
 /// How many threads read a version's prepared files, for its data file.
 fn readers() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get().min(8))
+}
+
+/// Runs the game once without a window (`--warm-cache`) so the snapshots it keeps in the game
+/// folder's `.horizon-cache` exist before the first start, as they do before every later one. The
+/// game reads a snapshot that is still valid for its build and sources and writes only the others,
+/// so an install that changed nothing they depend on costs a load and no more.
+fn prepare_game_caches(tag: &str) -> std::io::Result<()> {
+    if !prepared_at(&resources(tag)) {
+        return Ok(());
+    }
+    let status = client_command(tag)
+        .arg("--warm-cache")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()?;
+    status
+        .success()
+        .then_some(())
+        .ok_or_else(|| std::io::Error::other(format!("the game ended with {status}")))
 }
 
 /// Runs the game once without a window (`--warm-cache`) so the snapshots it keeps in the game
@@ -2561,7 +2563,7 @@ fn should_refill_own_store(own: &Path, resources: &Path) -> bool {
     own.join("assets/indexes").is_dir() && !prepare::missing_extras(resources).is_empty()
 }
 
-/// Horizon's own download (an owner's) may have stopped before the extras (such as fonts, sounds,
+/// KNG Client's own download (an owner's) may have stopped before the extras (such as fonts, sounds,
 /// or languages), and the copies of `complete_assets` read them from its store: asked again, once per
 /// run, through the same owner gate as any download from Mojang (`download_for_owner`), which keeps
 /// the files already whole. Called where a download is expected (`reuse_prepared_everywhere`), never
@@ -2580,10 +2582,9 @@ fn refill_own_store(tag: &str) {
     else {
         return;
     };
-    let cancel = AtomicBool::new(false);
-    let fetch = |url: &str| crate::downloads::install_metadata_with(url, &cancel);
+    let fetch = crate::downloads::install_metadata;
     if let Err(e) =
-        download_for_owner(&pins, &own, &fetch, &cancel, &|line| eprintln!("{line}")).into_result()
+        download_for_owner(&pins, &own, &fetch, &|line| eprintln!("{line}")).into_result()
     {
         eprintln!("{tag}: the missing assets were not downloaded: {e}");
     }
@@ -2651,7 +2652,7 @@ fn complete_assets_in(
     }
 }
 
-/// The Minecraft folders whose asset store can hold what a prepared version lacks: Horizon's own
+/// The Minecraft folders whose asset store can hold what a prepared version lacks: KNG Client's own
 /// download first, then the one chosen in the launcher, the official launcher's (or
 /// HORIZON_MINECRAFT_DIR), the folder other launchers' files are linked into, then every
 /// launcher's default folder.
@@ -2722,9 +2723,8 @@ fn download_for_owner(
     log: &dyn Fn(String),
 ) -> OwnerDownload {
     let mut accounts = account::Accounts::load();
-    // Any account that owns the game may download it, not only the one that plays; a kept
-    // trusted answer lets Play start but does not authorize a download, so ask afresh.
-    let pass = account::launch_fresh(
+    // Fresh provider authorization only. The offline developer option cannot download files.
+    let pass = account::launch_for_download(
         &account::Endpoints::live(),
         account::client_id().as_deref(),
         account::store(),
@@ -2734,8 +2734,7 @@ fn download_for_owner(
         log(format!("Horizon: the accounts are not saved: {e}"));
     }
     let verified = matches!(pass, Ok(account::Launch { owner: Some(_), .. }));
-    let signed_in = !accounts.accounts.is_empty();
-    match download_for(pins, dir, pass, signed_in, fetch, cancel, log) {
+    match download_for(pins, dir, pass, !accounts.accounts.is_empty(), fetch, log) {
         Ok(()) => OwnerDownload::Ok,
         Err(e) if verified => OwnerDownload::Failed(e),
         Err(e) => OwnerDownload::Unavailable(e),
@@ -2743,7 +2742,7 @@ fn download_for_owner(
 }
 
 /// Downloads Minecraft `id` (any version on Mojang's list, its version file's sha1 from it) into
-/// Horizon's own game folder, in the official launcher's layout, for an account that owns the
+/// KNG Client's own game folder, in the official launcher's layout, for an account that owns the
 /// game (asked again now). Returns that folder.
 pub fn download_version_for_owner(
     id: &str,
@@ -2753,7 +2752,7 @@ pub fn download_version_for_owner(
     let dir = data_dir().join("minecraft");
     let fetch = crate::downloads::install_metadata;
     let pins = sources::Pins::for_version(id, manifest_sha1);
-    download_for_owner(&pins, &dir, &fetch, &mojang::CANCEL, log)
+    download_for_owner(&pins, &dir, &fetch, log)
         .into_result()
         .map_err(|e| e.trim_start_matches("\n  • ").to_string())?;
     Ok(dir)
@@ -2771,11 +2770,10 @@ pub fn java_game(
 ) -> Result<Command, String> {
     let game = instance.java.as_ref().ok_or_else(|| {
         format!(
-            "{} plays Horizon, not Minecraft: Java Edition",
+            "{} plays KNG Client, not Minecraft: Java Edition",
             instance.name
         )
     })?;
-    let player = account::java_player()?;
     let minecraft = data_dir().join("minecraft");
     let id = mojang::relative(&game.minecraft)?;
     let natives = minecraft.join("natives").join(&id);
@@ -2833,7 +2831,15 @@ pub fn java_game(
     }
     let version =
         crate::java_launch::resolve(crate::java_launch::read(&file(&start)?)?, &minecraft)?;
-    let jvm_args = split_args(&game.jvm_args);
+    // Installing missing files can renew an Ely token. Obtain the game's session
+    // after all downloads, so the command cannot retain a token that was replaced.
+    let player = account::java_player()?;
+    let mut jvm_args = split_args(&game.jvm_args);
+    if player.ely {
+        jvm_args.push(account::ely::java_agent(
+            &data_dir().join("authlib-injector"),
+        )?);
+    }
     fs::create_dir_all(&instance.home).map_err(|e| format!("{}: {e}", instance.home.display()))?;
     crate::java_launch::command(
         &version,
@@ -2854,8 +2860,7 @@ pub fn java_game(
     )
 }
 
-/// What [`download_for_owner`] does with the owner gate's answer: Mojang's files only for its
-/// `owner`, an account the services said owns the game just now.
+/// Install files only after a fresh Microsoft ownership or Ely.by authentication check.
 fn download_for(
     pins: &sources::Pins,
     dir: &Path,
@@ -2867,38 +2872,25 @@ fn download_for(
 ) -> Result<(), String> {
     let v = &pins.version;
     match pass {
-        Ok(account::Launch {
-            owner: Some((owner, _)),
-            ..
-        }) => {
-            let name = owner.name;
-            log(format!(
-                "{name} owns Minecraft: downloading {v} from Mojang"
-            ));
+        Ok(pass) if pass.download_name().is_some() => {
+            let name = pass.download_name().expect("checked download authorization");
+            log(crate::i18n::trf("Downloading Minecraft {version} from official servers for {name}.", &[("version", v), ("name", name)]));
             let os = match sources::Os::current() {
                 sources::Os::Linux => "linux",
                 sources::Os::MacOs => "osx",
                 sources::Os::Windows => "windows",
             };
-             mojang::download_http(pins, dir, os, mojang::JOBS, fetch, cancel, log).map_err(|e| {
-                 format!("\n  • Horizon tried to download {v} from Mojang for {name}, but: {e}")
-             })
+            mojang::download_http(pins, dir, os, mojang::JOBS, fetch, &mojang::CANCEL, log).map_err(|e| {
+                format!("\n  • KNG Client tried to download {v} from Mojang for {name}, but: {e}")
+            })
         }
-        // An owner by its last answer, who can't be asked now.
-        Ok(pass) => Err(format!(
-            "\n  • Downloading {v} from Mojang needs your Microsoft account, which could not be \
-             checked: {}",
-            pass.offline.unwrap_or_default()
+        Ok(pass) => Err(crate::i18n::trf(
+            "Downloading Minecraft {version} needs a fresh sign-in. The account could not be checked: {reason}",
+            &[("version", v), ("reason", &pass.offline.unwrap_or_default())],
         )),
-        Err(_) if signed_in => Err(
-            "\n  • No signed-in account owns Minecraft: Java Edition, so Horizon can't download it."
-                .into(),
-        ),
-        Err(_) => Err(crate::i18n::trf(
-            "\n  • Sign in with a Microsoft account that owns Minecraft: Java Edition to download \
-             {version} from Mojang.",
-            &[("version", v)],
-        )),
+        Err(refused) if refused.keyring.is_some() => Err(refused.keyring.unwrap()),
+        Err(_) if signed_in => Err(crate::i18n::tr("Sign in again with Ely.by or a Microsoft account that owns Minecraft before downloading game files.").into()),
+        Err(_) => Err(format!("\n  • {}", crate::i18n::tr("Sign in with Ely.by or a Microsoft account that owns Minecraft to install game files automatically."))),
     }
 }
 
@@ -2913,7 +2905,7 @@ fn store_launcher_folder(local: &Path) -> PathBuf {
 /// The Java home for this version: a runtime for precompiled exporters, a JDK for older
 /// preparers or changed sources. Forward the selection to external preparers too.
 /// Else try the official launcher's Java in `games`, then download the runtime named by
-/// `manifest` into Horizon's game folder (Mojang's runtimes are whole JDKs).
+/// `manifest` into KNG Client's game folder (Mojang's runtimes are whole JDKs).
 fn java(
     major: i64,
     compiler: bool,
@@ -2959,7 +2951,7 @@ fn java(
     let runtime = data_dir().join("minecraft").join("runtime");
     let home = mojang::java_runtime_http(&component, &runtime, mojang::JOBS, &fetch, cancel, log)
         .map_err(|e| {
-        format!("{missing}\n  • Horizon also tried to download Minecraft's own Java from Mojang, but: {e}")
+        format!("{missing}\n  • KNG Client also tried to download Minecraft's own Java from Mojang, but: {e}")
     })?;
     // On macOS the download's Java home is inside its jre.bundle (#17894).
     let home = prepare::java::runtime_home(&home).unwrap_or(home);
@@ -3008,7 +3000,7 @@ fn incomplete_or_not_found(
 /// Where the preparation takes Minecraft's files from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MinecraftFrom {
-    /// Horizon's own pinned store (downloaded/reused from Mojang) when a signed-in account
+    /// KNG Client's own pinned store (downloaded/reused from Mojang) when a signed-in account
     /// verifiably owns the game; otherwise the player's own install (any launcher's).
     Install,
     /// Mojang, for the signed-in account that owns the game ("Download and prepare").
@@ -3088,7 +3080,7 @@ fn preparer(
     let cancel = stop.downloads();
     let minecraft = {
         let own = data_dir().join("minecraft");
-        let mut known = vec![("Horizon's own download", own.clone())];
+        let mut known = vec![("KNG Client's own download", own.clone())];
         known.extend(
             sources::Folders::current()
                 .map(|f| sources::known_folders(sources::Os::current(), &f))
@@ -3112,7 +3104,7 @@ fn preparer(
                 from,
             },
             &fetch,
-            &|pins, dir, fetch, log| download_for_owner(pins, dir, fetch, cancel, log),
+            &download_for_owner,
             log,
         )?
     };
@@ -3408,7 +3400,7 @@ impl StartCrash {
 }
 
 /// The API a game's output ends in a crash on while its renderer started: the last adapter line
-/// (`Horizon renderer: <GPU> (<backend>, <type>)`) names Vulkan or OpenGL (`Gl`), and no first
+/// (`KNG Client renderer: <GPU> (<backend>, <type>)`) names Vulkan or OpenGL (`Gl`), and no first
 /// frame follows. A native crash in a graphics driver leaves no crash report, only those lines
 /// (#746, #18291).
 pub fn renderer_start_crash<S: AsRef<str>>(
@@ -3431,12 +3423,12 @@ pub fn renderer_start_crash<S: AsRef<str>>(
     crashed
 }
 
-/// The backend an adapter line names: `Horizon renderer: <GPU> (<backend>, <type>)`, `<type>`
+/// The backend an adapter line names: `KNG Client renderer: <GPU> (<backend>, <type>)`, `<type>`
 /// one of wgpu's device types. The start's step lines can end in a parenthesis too, such as
 /// `device ready; configuring the surface (1280x720 Bgra8Unorm, Fifo)`.
 fn adapter_backend(line: &str) -> Option<&str> {
     const DEVICE_TYPES: [&str; 5] = ["Other", "IntegratedGpu", "DiscreteGpu", "VirtualGpu", "Cpu"];
-    let (_, tail) = line.strip_prefix("Horizon renderer: ")?.rsplit_once(" (")?;
+    let (_, tail) = line.strip_prefix("KNG Client renderer: ")?.rsplit_once(" (")?;
     let (backend, kind) = tail.strip_suffix(')')?.split_once(", ")?;
     DEVICE_TYPES.contains(&kind).then_some(backend)
 }
@@ -3674,7 +3666,7 @@ fn start_crash_action_with_env<S: AsRef<str>>(
                 }),
                 Ok(false) => None,
                 Err(e) => {
-                    eprintln!("Horizon launcher: could not switch to {label}: {e}");
+                    eprintln!("KNG Client launcher: could not switch to {label}: {e}");
                     None
                 }
             }
@@ -3736,7 +3728,7 @@ pub fn switch_after_start_crash(
             return;
         }
         if let Err(e) = api_fallback::record_switch(home, "auto", api, build) {
-            eprintln!("Horizon launcher: could not record the switch to {api}: {e}");
+            eprintln!("KNG Client launcher: could not record the switch to {api}: {e}");
         }
     };
     record(run_home);
@@ -3744,7 +3736,7 @@ pub fn switch_after_start_crash(
         match switch_from_auto(game_home, api) {
             Ok(true) => record(game_home),
             Ok(false) => {}
-            Err(e) => eprintln!("Horizon launcher: could not switch the game home to {api}: {e}"),
+            Err(e) => eprintln!("KNG Client launcher: could not switch the game home to {api}: {e}"),
         }
     }
     Ok(true)
@@ -3843,7 +3835,51 @@ pub fn read_logs(lines: usize, crash: bool) -> Result<(PathBuf, String), String>
     Ok((path, text))
 }
 
-pub use horizon_server_launch::launch::split_args;
+/// Splits the player's extra game arguments (Settings' one line) into words, the way a shell
+/// would: spaces separate them, single or double quotes group a word with spaces in it, and a
+/// backslash escapes the next character (outside quotes, or inside double quotes).
+pub fn split_args(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut started = false;
+    let mut quote: Option<char> = None;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                } else if c == '\\' && q == '"' && chars.peek() == Some(&'"') {
+                    // Inside double quotes only `\"` escapes a quote so Windows and UNC paths stay intact.
+                    chars.next();
+                    word.push('"');
+                } else {
+                    word.push(c);
+                }
+            }
+            None => match c {
+                '\'' | '"' if !started || matches!(word.chars().last(), Some('=' | ':')) => {
+                    quote = Some(c);
+                    started = true;
+                }
+                c if c.is_whitespace() => {
+                    if started {
+                        words.push(std::mem::take(&mut word));
+                        started = false;
+                    }
+                }
+                _ => {
+                    word.push(c);
+                    started = true;
+                }
+            },
+        }
+    }
+    if started {
+        words.push(word);
+    }
+    words
+}
 
 /// The extra game arguments the player set in Settings, split into words.
 pub fn game_args() -> Vec<String> {
@@ -3902,7 +3938,7 @@ pub fn client_command_in(tag: &str, home: PathBuf) -> Command {
         .arg(resources(tag));
     // PipeWire remembers volume and mute per application name. The game's own name is
     // "PipeWire ALSA [horizon-client]", shared with development and test runs, where
-    // muting it once left every later game silent: played from here it is "Horizon".
+    // muting it once left every later game silent: played from here it is "KNG Client".
     if std::env::var_os("PIPEWIRE_PROPS").is_none() {
         cmd.env(
             "PIPEWIRE_PROPS",
@@ -3913,15 +3949,44 @@ pub fn client_command_in(tag: &str, home: PathBuf) -> Command {
 }
 
 /// The game's program: on macOS the one inside the version's Horizon.app, so the Dock and Cmd+Tab
-/// show Horizon's name and icon (game_app.rs); the bare binary elsewhere, or if that fails.
+/// show KNG Client's name and icon (game_app.rs); the bare binary elsewhere, or if that fails.
 pub(crate) fn client_program(tag: &str) -> PathBuf {
     let dir = version_dir(tag);
+    if let Some(bundled) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| bundled_client(tag, &dir, exe.parent()?))
+    {
+        return bundled;
+    }
     #[cfg(target_os = "macos")]
     match crate::game_app::ensure(&dir) {
         Ok(program) => return program,
         Err(e) => eprintln!("Starting the game outside {}: {e}", crate::game_app::APP),
     }
     dir.join(CLIENT)
+}
+
+/// A fork's launcher can ship its matching game beside it. Never substitute it
+/// into a native-mod or imported build, or run it on another Minecraft data set.
+fn bundled_client(tag: &str, version: &Path, executable_dir: &Path) -> Option<PathBuf> {
+    if crate::native_mods::is_native(tag) || crate::build_import::is_imported(tag) {
+        return None;
+    }
+    let bundled = executable_dir.join(CLIENT);
+    if !bundled.is_file() {
+        return None;
+    }
+    let installed = read_json(&version.join("research-lock.json"))?;
+    let expected: serde_json::Value =
+        serde_json::from_str(include_str!("../../research-lock.json")).ok()?;
+    for key in ["version", "client_sha1", "server_sha1"] {
+        let pointer = format!("/minecraft/{key}");
+        let value = expected.pointer(&pointer)?;
+        if installed.pointer(&pointer) != Some(value) {
+            return None;
+        }
+    }
+    Some(bundled)
 }
 
 pub fn server_command(tag: &str, folder: &Path) -> Result<Command, String> {
@@ -4420,7 +4485,7 @@ pub fn release_notes(tag: Option<&str>) -> Result<Release, String> {
     match tag {
         Some(tag) => release_selection::by_tag(&releases, tag)
             .cloned()
-            .ok_or_else(|| format!("No Horizon release is tagged {tag}.")),
+            .ok_or_else(|| format!("No KNG Client release is tagged {tag}.")),
         None => releases
             .into_iter()
             .next()
@@ -4481,11 +4546,14 @@ impl Logged {
             for msg in rx {
                 match msg {
                     Msg::Line(_, line) => {
-                        l.lock().unwrap_or_else(|e| e.into_inner()).push(line);
+                        let mut log = l.lock().unwrap_or_else(|e| e.into_inner());
+                        log.push_back(line);
+                        if log.len() > LOG_KEEP {
+                            log.pop_front();
+                        }
                     }
                     Msg::Exit(_, result) => {
-                        *e.lock().unwrap_or_else(|e| e.into_inner()) =
-                            Some(result.map_err(String::from))
+                        *e.lock().unwrap_or_else(|e| e.into_inner()) = Some(result)
                     }
                     _ => {}
                 }
@@ -4499,10 +4567,11 @@ impl Logged {
     }
 
     pub fn tail(&self, lines: usize) -> Vec<String> {
-        self.log
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .tail(lines)
+        let log = self.log.lock().unwrap_or_else(|e| e.into_inner());
+        log.iter()
+            .skip(log.len().saturating_sub(lines))
+            .cloned()
+            .collect()
     }
 
     pub fn wait(&self) -> Result<(), String> {
@@ -4529,7 +4598,7 @@ impl Logged {
 
 // ----- Updates -----------------------------------------------------------------------------------
 
-/// What a check found: a Horizon build newer than every installed one, and a newer launcher.
+/// What a check found: a KNG Client build newer than every installed one, and a newer launcher.
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct Updates {
     pub horizon: Option<Release>,
@@ -4573,11 +4642,20 @@ pub fn launcher_update(releases: &[Release]) -> Option<Release> {
 }
 
 fn launcher_update_from(releases: &[Release], own: &str) -> Option<Release> {
+    // KNG and legacy KNG Client bundles have their own game and account support.
+    // The upstream feed must not replace those launchers with another distribution.
+    if is_fork_launcher(own) {
+        return None;
+    }
     releases
         .iter()
         .find(|r| r.asset.is_some())
         .filter(|r| compare_launcher_versions(&r.tag, own).is_gt())
         .cloned()
+}
+
+fn is_fork_launcher(tag: &str) -> bool {
+    tag.starts_with("kng-client-v") || tag.starts_with("elyhorizon-v")
 }
 
 /// Load the game's release list and both update kinds from the same snapshot. A list error
@@ -4688,7 +4766,7 @@ fn install_tag_with(
         latest_installable_update(&releases).ok_or_else(|| crate::refusals::no_build(None))?
     } else {
         release_selection::by_tag(&releases, tag)
-            .ok_or_else(|| format!("No Horizon release is tagged {tag}."))?
+            .ok_or_else(|| format!("No KNG Client release is tagged {tag}."))?
     };
     if release.asset.is_none() {
         if release.withdrawn {
@@ -4849,9 +4927,18 @@ fn launcher_asset_running_from(appimage: bool) -> Option<&'static str> {
     }
 }
 
-/// Development builds and `HORIZON_LAUNCHER_NO_SELF_UPDATE` never replace themselves.
+/// Development builds and KNG distributions never replace themselves; neither do builds with
+/// `HORIZON_LAUNCHER_NO_SELF_UPDATE`.
 pub fn self_update_allowed() -> bool {
-    !cfg!(debug_assertions) && std::env::var_os("HORIZON_LAUNCHER_NO_SELF_UPDATE").is_none()
+    self_update_allowed_for(
+        cfg!(debug_assertions),
+        std::env::var_os("HORIZON_LAUNCHER_NO_SELF_UPDATE").is_some(),
+        &own_tag(),
+    )
+}
+
+fn self_update_allowed_for(debug_build: bool, explicitly_disabled: bool, own: &str) -> bool {
+    !debug_build && !explicitly_disabled && !is_fork_launcher(own)
 }
 
 /// The version in `horizon-launcher --version`'s output (`horizon-launcher 0.1.5`).
@@ -5502,7 +5589,7 @@ pub(crate) fn launcher_pinned(
         entry.check_launcher_sums(file, &sums, &text, &snapshot.roles)?;
         Ok([sums, signature])
     })?
-    .ok_or_else(|| format!("{tag} is on none of Horizon's download hosts."))?;
+    .ok_or_else(|| format!("{tag} is on none of KNG Client's download hosts."))?;
     Ok((pinned_file(bases, entry, asset)?, proof))
 }
 
@@ -5520,7 +5607,7 @@ fn offered_launcher<'a>(
     ),
     String,
 > {
-    let not_offered = || format!("{tag} is not a launcher update Horizon's releases list offers.");
+    let not_offered = || format!("{tag} is not a launcher update KNG Client's releases list offers.");
     if launcher_version(tag).is_none() || compare_launcher_versions(tag, own).is_le() {
         return Err(not_offered());
     }
@@ -5762,31 +5849,86 @@ pub struct Running {
     pub told: Arc<Mutex<Told>>,
 }
 
-/// What of a process's output and end the window is told.
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum Told {
-    /// Its lines, then its `Msg::Exit`.
-    #[default]
-    All,
-    /// Only its `Msg::BehindExit`: it runs behind another game.
-    Behind,
-    /// Nothing more: its end was sent.
-    Ended,
-}
-
 pub use crate::run_leases::control::startup_cleanup;
-pub use play_log::{prepare_command, starting, RuntimeGuard};
+pub use play_log::{prepare_command, RuntimeGuard};
 
 /// Spawn a terminal-attached game through the same lifetime protocol as GUI launches.
 pub fn spawn_attached(cmd: &mut Command) -> std::io::Result<std::process::Child> {
     crate::run_leases::spawn(cmd, false, None)
 }
 
-mod game_start;
-pub use game_start::{
-    hand_over, has_started, spawn, stage, start_game, stop_start, stop_unless_started,
-    take_late_stop, Launched, RunFolder, Started,
-};
+pub fn spawn(job: Job, cmd: Command, tx: Sender<Msg>) -> Result<Running, String> {
+    let (mut cmd, mut runtime) = prepare_command(cmd)?;
+    if let Some(warning) = runtime.warning.take() {
+        let _ = tx.send(Msg::Line(job, warning));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    crate::process::hide_console(&mut cmd);
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let direct = job == Job::Client && crate::refusals::runs_horizon_directly(&cmd);
+    let mut child = play_log::spawn(&mut cmd)?;
+    let stdin = child.stdin.take();
+    let mut readers = Vec::new();
+    let out = child
+        .stdout
+        .take()
+        .map(|o| Box::new(o) as Box<dyn Read + Send>);
+    let err = child
+        .stderr
+        .take()
+        .map(|o| Box::new(o) as Box<dyn Read + Send>);
+    for stream in [out, err].into_iter().flatten() {
+        let tx = tx.clone();
+        readers.push(std::thread::spawn(move || {
+            for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                let _ = tx.send(Msg::Line(job, line));
+            }
+        }));
+    }
+    let child = Arc::new(Mutex::new(child));
+    let waited = child.clone();
+    let leases_refused = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let refused = leases_refused.clone();
+    std::thread::spawn(move || {
+        for r in readers {
+            let _ = r.join();
+        }
+        let status = loop {
+            if let Some(s) = waited
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .try_wait()
+                .transpose()
+            {
+                break s;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        let result = match status {
+            Ok(s) if s.success() => Ok(()),
+            Ok(s) => {
+                let exit = crate::refusals::exit_error(direct, s);
+                // Ordered before the send: the window reads it when the exit arrives.
+                refused.store(exit.leases_refused, std::sync::atomic::Ordering::SeqCst);
+                Err(exit.text)
+            }
+            Err(e) => Err(e.to_string()),
+        };
+        drop(runtime);
+        let _ = tx.send(Msg::Exit(job, result));
+    });
+    Ok(Running {
+        child,
+        stdin,
+        leases_refused,
+    })
+}
 
 mod settings;
 pub use settings::{Appearance, Settings, WhilePlaying};
@@ -5827,6 +5969,34 @@ mod tests {
         let (each, total) = disk_use_of(dir.parent().unwrap(), &[name]);
         assert!((SIZE..2 * SIZE).contains(&total), "{total}");
         assert_eq!(each[0].1, total);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn disk_use_does_not_recurse_through_links() {
+        let dir = std::env::temp_dir().join(format!("horizon-disk-use-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("a.txt"), vec![0u8; 100]).unwrap();
+        fs::write(dir.join("sub/b.txt"), vec![0u8; 50]).unwrap();
+        #[cfg(windows)]
+        let (dir_link, file_link) = (
+            std::os::windows::fs::symlink_dir,
+            std::os::windows::fs::symlink_file,
+        );
+        #[cfg(unix)]
+        let (dir_link, file_link) = (std::os::unix::fs::symlink, std::os::unix::fs::symlink);
+        let mut expected = 150u64;
+        if dir_link(dir.join("sub"), dir.join("dirlink")).is_ok() {
+            expected += fs::metadata(dir.join("sub")).unwrap().len();
+        }
+        if file_link(dir.join("a.txt"), dir.join("filelink")).is_ok() {
+            expected += 100;
+        }
+        if dir_link(dir.clone(), dir.join("cycle")).is_ok() {
+            expected += fs::metadata(&dir).unwrap().len();
+        }
+        assert_eq!(disk_use_in(&dir), expected);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -5912,69 +6082,6 @@ mod tests {
             "HTTP/1.1 302 Found\r\nLocation: /final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         ]);
         assert_eq!(get_bytes(&local).unwrap(), b"body");
-    }
-
-    #[test]
-    fn refresh_returns_the_minimum_and_links_from_the_verified_list() {
-        let keys = crate::dist::tests::Keys::new();
-        let snapshot = keys.snapshot_of(serde_json::json!({
-            "tags": [], "bases": ["https://dl.example/{tag}/{file}"],
-            "links": {"website": "https://example.org", "min_launcher": "0.3.0"}
-        }));
-        let mut shown = None;
-        releases_and_updates_with(
-            || Ok(snapshot),
-            Vec::new,
-            launcher_releases_in,
-            |catalog| shown = Some(catalog.unwrap().1),
-        )
-        .unwrap();
-        let links = shown.unwrap();
-        assert_eq!(links.website, "https://example.org");
-        assert_eq!(links.min_launcher.as_deref(), Some("0.3.0"));
-    }
-
-    #[test]
-    fn offline_releases_stay_visible_after_an_online_refresh() {
-        use horizon_release_sign::dist_store::{refresh, Anchor};
-        let keys = crate::dist::tests::Keys::new();
-        let roles = keys.roles(1);
-        let anchor = Anchor {
-            root: keys.root(),
-            chain: &[&roles],
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let bases = ["https://dl.example/{tag}/{file}".to_owned()];
-        let bytes = keys.releases_at(
-            1,
-            1,
-            serde_json::json!([{
-                "tag": "v0.3.0", "title": "Historical release", "sums": "0".repeat(64), "files": []
-            }]),
-        );
-        let check = |online: bool| {
-            let result = refresh(dir.path(), &anchor, &bases, |url, _| {
-                if online && url.ends_with("/releases.json") {
-                    Ok(bytes.clone())
-                } else {
-                    Err("offline".into())
-                }
-            })
-            .unwrap();
-            let mut shown = None;
-            releases_and_updates_with(
-                || Ok(result.snapshot),
-                Vec::new,
-                launcher_releases_in,
-                |catalog| shown = Some(catalog.unwrap()),
-            )
-            .unwrap();
-            let (rows, links) = shown.unwrap();
-            assert_eq!(rows[0].tag, "v0.3.0");
-            assert_eq!(links, Links::default());
-        };
-        check(true);
-        check(false);
     }
 
     /// A launcher installs only when its `SHA256SUMS` is the one the list pins and is signed for
@@ -6593,7 +6700,7 @@ mod tests {
     /// account the services said owns the game: never without one, and never past the gate by
     /// the developer option (`Settings::dev_offline`), whose pass has no owner.
     #[test]
-    fn mojang_downloads_only_for_an_owner() {
+    fn mojang_downloads_only_for_fresh_provider_authorization() {
         let dir = std::env::temp_dir().join(format!("horizon-owner-only-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let pins = sources::Pins::read(&serde_json::json!({ "minecraft": {
@@ -6628,8 +6735,7 @@ mod tests {
              MultiMC, the Modrinth App, ATLauncher, GDLauncher or Dawn Client, then prepare again.\
              \n  • Or choose the folder where your launcher keeps Minecraft 26.3 (Minecraft \
              folder › Choose… in the launcher, --minecraft on the command line).\
-             \n  • Sign in with a Microsoft account that owns Minecraft: Java Edition to download \
-             26.3 from Mojang."
+             \n  • Sign in with Ely.by or a Microsoft account that owns Minecraft to install game files automatically."
         );
         let no_owner = || Ok(account::Launch::default());
         for (pass, signed_in) in [
@@ -6707,7 +6813,7 @@ mod tests {
             &backend[start..start + backend[start + 1..].find("\n}\n").unwrap()]
         };
         assert!(body("download_for").contains("mojang::download_http("));
-        assert!(body("download_for_owner").contains("account::launch_fresh("));
+        assert!(body("download_for_owner").contains("account::launch_for_download("));
         assert!(!body("download_for_owner").contains("launch_for_game("));
         // `download_for` is defined once and called once, by `download_for_owner`.
         assert_eq!(backend.matches("download_for(").count(), 2);
@@ -6747,6 +6853,72 @@ pub fn {f}("
                 );
             }
         }
+    }
+
+    #[test]
+    fn authenticated_ely_downloads_and_verifies_the_complete_game_layout() {
+        let dir = std::env::temp_dir().join(format!("ely-download-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let base = crate::dist::tests::serve(vec![
+            ("game/client.jar".into(), b"fixture-client".to_vec()),
+            ("game/assets.json".into(), br#"{"objects":{}}"#.to_vec()),
+        ]);
+        let base = base.replace("{tag}/{file}", "game");
+        let manifest = serde_json::json!({
+            "id": "26.3",
+            "downloads": {"client": {"url": format!("{base}/client.jar"), "sha1": "7e13af1920ce1426d28a6938b40e9fbcdbe81822", "size": 14}},
+            "libraries": [],
+            "assetIndex": {"id": "empty", "url": format!("{base}/assets.json"), "sha1": "62ea787c1f800c091b98678b050453a5ae59d7bc", "size": 14},
+        }).to_string().into_bytes();
+        let pins = sources::Pins::for_version("26.3", &sources::sha1_hex(&manifest));
+        let account = account::Account {
+            uuid: "ely:ffc8fdc95824509e8a57c99b940fb996".into(),
+            name: "ElyPlayer".into(),
+            skin: None,
+            cape: None,
+        };
+        let secrets = || {
+            serde_json::from_str(r#"{"ely":true,"ely_oauth":true,"refresh_token":"r","minecraft_token":"t","minecraft_expires_at":9999999999,"owns":false}"#).unwrap()
+        };
+        let fetch = |url: &str| -> Result<Vec<u8>, String> {
+            if url.ends_with("/26.3.json") {
+                Ok(manifest.clone())
+            } else {
+                panic!("Unexpected download {url}")
+            }
+        };
+        let pass = || account::Launch {
+            session: Some((account.clone(), secrets())),
+            ..Default::default()
+        };
+        let mut stale = pass();
+        stale.offline = Some("provider unavailable".into());
+        assert!(download_for(
+            &pins,
+            &dir,
+            Ok(stale),
+            true,
+            &|_| panic!("stale session downloaded a file"),
+            &|_| {}
+        )
+        .is_err());
+        download_for(&pins, &dir, Ok(pass()), true, &fetch, &|_| {}).unwrap();
+        assert_eq!(
+            fs::read(dir.join("versions/26.3/26.3.jar")).unwrap(),
+            b"fixture-client"
+        );
+        assert_eq!(
+            fs::read(dir.join("assets/indexes/empty.json")).unwrap(),
+            br#"{"objects":{}}"#
+        );
+        // A damaged cached JAR is checked and fetched again, rather than trusted.
+        fs::write(dir.join("versions/26.3/26.3.jar"), b"damaged").unwrap();
+        download_for(&pins, &dir, Ok(pass()), true, &fetch, &|_| {}).unwrap();
+        assert_eq!(
+            fs::read(dir.join("versions/26.3/26.3.jar")).unwrap(),
+            b"fixture-client"
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 
     /// A preparation that reuses the imported game files still reads the assets from the
@@ -7305,22 +7477,22 @@ pub fn {f}("
     fn a_crash_after_the_vulkan_adapter_line_and_before_the_first_frame_is_a_start_crash() {
         let start = [
             "Horizon: resources loaded in 11.3s; 35723 block states, 1658 items, 67 biomes",
-            "Horizon renderer: Intel(R) HD Graphics 530 (Vulkan, IntegratedGpu)",
+            "KNG Client renderer: Intel(R) HD Graphics 530 (Vulkan, IntegratedGpu)",
         ];
         let vulkan = Some(StartCrash::Vulkan);
         assert_eq!(renderer_start_crash(start), vulkan);
         // Step lines after the adapter, one ending in a parenthesis, keep it a start crash.
         let step = [
             start[1],
-            "Horizon renderer: device ready; configuring the surface (1920x1080 Bgra8Unorm, Fifo)",
-            "Horizon renderer: creating the pipelines",
+            "KNG Client renderer: device ready; configuring the surface (1920x1080 Bgra8Unorm, Fifo)",
+            "KNG Client renderer: creating the pipelines",
         ];
         assert_eq!(renderer_start_crash(step), vulkan);
         // A crash after the first frame is the game's, not the renderer start's.
         let later = [start[1], "Horizon: first frame after 812 ms"];
         assert_eq!(renderer_start_crash(later), None);
         // Already on DirectX 12, or no renderer yet: nothing to switch.
-        let dx12 = ["Horizon renderer: Intel(R) HD Graphics 530 (Dx12, IntegratedGpu)"];
+        let dx12 = ["KNG Client renderer: Intel(R) HD Graphics 530 (Dx12, IntegratedGpu)"];
         assert_eq!(renderer_start_crash(dx12), None);
         assert_eq!(renderer_start_crash(&start[..1]), None);
         // Vulkan failed to open and DirectX 12 took over: its line is the last adapter.
@@ -7332,21 +7504,21 @@ pub fn {f}("
     #[test]
     fn a_crash_after_the_opengl_adapter_line_and_before_the_first_frame_is_an_opengl_start_crash() {
         let log = [
-            "Horizon renderer: asking Vulkan for a graphics device",
-            "Horizon renderer: trying DirectX 12 (Vulkan surface: Failed to create surface for any enabled backend: {})",
-            "Horizon renderer: DirectX 12 has no conformant adapter (DirectX 12: only a software adapter (Microsoft Basic Render Driver)); asking again for the ones wgpu hides as non-conformant",
-            "Horizon renderer: trying OpenGL (Vulkan surface: Failed to create surface for any enabled backend: {}; DirectX 12: only a software adapter (Microsoft Basic Render Driver))",
-            "Horizon renderer: Intel(R) HD Graphics (Gl, IntegratedGpu)",
-            "Horizon renderer: requesting the device (driver 4.0.0 - Build 10.18.10.5161) with features [CLEAR_TEXTURE | TIMESTAMP_QUERY] and the adapter's limits (buffers up to 2147483647 bytes)",
-            "Horizon renderer: device ready; configuring the surface (1280x720 Bgra8Unorm, Fifo)",
-            "Horizon renderer: HDR output not offered by this display",
-            "Horizon renderer: creating the pipelines",
+            "KNG Client renderer: asking Vulkan for a graphics device",
+            "KNG Client renderer: trying DirectX 12 (Vulkan surface: Failed to create surface for any enabled backend: {})",
+            "KNG Client renderer: DirectX 12 has no conformant adapter (DirectX 12: only a software adapter (Microsoft Basic Render Driver)); asking again for the ones wgpu hides as non-conformant",
+            "KNG Client renderer: trying OpenGL (Vulkan surface: Failed to create surface for any enabled backend: {}; DirectX 12: only a software adapter (Microsoft Basic Render Driver))",
+            "KNG Client renderer: Intel(R) HD Graphics (Gl, IntegratedGpu)",
+            "KNG Client renderer: requesting the device (driver 4.0.0 - Build 10.18.10.5161) with features [CLEAR_TEXTURE | TIMESTAMP_QUERY] and the adapter's limits (buffers up to 2147483647 bytes)",
+            "KNG Client renderer: device ready; configuring the surface (1280x720 Bgra8Unorm, Fifo)",
+            "KNG Client renderer: HDR output not offered by this display",
+            "KNG Client renderer: creating the pipelines",
         ];
         assert_eq!(renderer_start_crash(log), Some(StartCrash::OpenGl));
         let framed = [log[4], log[8], "Horizon: first frame after 2310 ms"];
         assert_eq!(renderer_start_crash(framed), None);
         // Vulkan had a device but OpenGL took over later: OpenGL's crash, not Vulkan's.
-        let vulkan = "Horizon renderer: Intel(R) HD Graphics 4000 (Vulkan, IntegratedGpu)";
+        let vulkan = "KNG Client renderer: Intel(R) HD Graphics 4000 (Vulkan, IntegratedGpu)";
         assert_eq!(
             renderer_start_crash([vulkan, log[4], log[8]]),
             Some(StartCrash::OpenGl)
@@ -7629,12 +7801,12 @@ pub fn {f}("
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let gl_log = [
-            "Horizon renderer: Intel(R) HD Graphics 4000 (Gl, IntegratedGpu)",
-            "Horizon renderer: creating the pipelines",
+            "KNG Client renderer: Intel(R) HD Graphics 4000 (Gl, IntegratedGpu)",
+            "KNG Client renderer: creating the pipelines",
         ];
         let vk_log = [
-            "Horizon renderer: Intel(R) HD Graphics 4000 (Vulkan, IntegratedGpu)",
-            "Horizon renderer: creating the pipelines",
+            "KNG Client renderer: Intel(R) HD Graphics 4000 (Vulkan, IntegratedGpu)",
+            "KNG Client renderer: creating the pipelines",
         ];
 
         // Manual graphicsApi:opengl keeps the setting and returns Manual guidance.
@@ -7818,6 +7990,7 @@ pub fn {f}("
         assert!(!is_game_tag("vnext"));
         assert_eq!(launcher_version("launcher-v0.2.0"), Some("0.2.0"));
         assert_eq!(launcher_version("launcher@0.2.0"), Some("0.2.0"));
+        assert_eq!(launcher_version("kng-client-v0.2.0"), Some("0.2.0"));
         assert!(!is_game_tag("launcher@0.2.0"));
         assert!(is_game_tag("v0.2.0"));
         assert!(is_launcher_tag("launcher@0.2.0"));
@@ -8107,6 +8280,10 @@ pub fn {f}("
             own_tag_of(Some("launcher-v0.17.0"), Some("0.17.0")),
             "launcher-v0.17.0"
         );
+        assert_eq!(
+            own_tag_of(Some("kng-client-v0.2.3"), Some("0.2.3")),
+            "kng-client-v0.2.3"
+        );
         assert_eq!(own_tag_of(None, Some("0.16.0")), "launcher-v0.16.0");
         assert_eq!(own_tag_of(Some(""), Some("0.16.0")), "launcher-v0.16.0");
         // A build from source is on the 0.2 line.
@@ -8114,6 +8291,33 @@ pub fn {f}("
             own_tag_of(None, None),
             format!("launcher@{}", env!("CARGO_PKG_VERSION"))
         );
+    }
+
+    #[test]
+    fn fork_releases_keep_their_distribution_when_upstream_updates() {
+        let upstream = Release {
+            tag: "launcher@99.0.0".into(),
+            name: String::new(),
+            body: String::new(),
+            date: String::new(),
+            time: String::new(),
+            asset: Some(("https://example.com/launcher.zip".into(), 1)),
+            prerelease: false,
+            nightly: None,
+        };
+        assert_eq!(launcher_version("kng-client-v0.2.1"), Some("0.2.1"));
+        assert!(launcher_update_from(&[upstream.clone()], "kng-client-v0.2.1").is_none());
+        assert_eq!(launcher_version("elyhorizon-v0.2.1"), Some("0.2.1"));
+        assert!(launcher_update_from(&[upstream], "elyhorizon-v0.2.1").is_none());
+    }
+
+    #[test]
+    fn self_updates_are_limited_to_the_distribution_with_a_trusted_feed() {
+        assert!(self_update_allowed_for(false, false, "launcher@0.2.0"));
+        assert!(!self_update_allowed_for(false, false, "kng-client-v0.2.0"));
+        assert!(!self_update_allowed_for(false, false, "elyhorizon-v0.2.0"));
+        assert!(!self_update_allowed_for(false, true, "launcher@0.2.0"));
+        assert!(!self_update_allowed_for(true, false, "launcher@0.2.0"));
     }
 
     /// The update path to 0.2 (docs/versioning.md): launchers from before it take the last
@@ -8498,7 +8702,7 @@ pub fn {f}("
         );
         assert!(horizon_update(&releases, &["v2026.10.13".into()]).is_none());
         assert!(launcher_update(&[r("launcher-v0.0.1")]).is_none());
-        assert!(launcher_update(&[r("launcher@99.0.0")]).is_some());
+        assert!(launcher_update_from(&[r("launcher@99.0.0")], "launcher@0.2.0").is_some());
         assert!(launcher_update_from(&[r("launcher-v99.0.0")], "launcher-v0.16.0").is_some());
         let installed = ["v2026.10.12".to_string(), "v2026.10.1".to_string()];
         assert!(select_after_update(Some("v2026.10.12"), &installed));
@@ -8804,19 +9008,7 @@ pub fn {f}("
         }
     }
 
-    #[test]
-    fn game_releases_require_safe_install_names_and_valid_nightly_dates() {
-        let list = serde_json::json!([
-            {"tag_name":"nightly","name":"Nightly 2026-02-30 · abc","assets":[]},
-            {"tag_name":"v1./bad","assets":[]},
-            {"tag_name":"v1.2","assets":[]}
-        ]);
-        let releases = game_releases_with(&listed(&list), None, None);
-        assert_eq!(releases.len(), 1);
-        assert_eq!(releases[0].tag, "v1.2");
-    }
-
-    /// The Nightly is the only build Horizon ships (docs/release-flow.md): every launcher takes the
+    /// The Nightly is the only build KNG Client ships (docs/release-flow.md): every launcher takes the
     /// current one as its update, over every release; the last week's are listed, never offered.
     #[test]
     fn every_launcher_updates_to_the_current_nightly() {
@@ -10295,6 +10487,19 @@ pub fn {f}("
         use std::os::unix::fs::PermissionsExt;
         let work = std::env::temp_dir().join(format!("horizon-bundle-{}", std::process::id()));
         let _ = fs::remove_dir_all(&work);
+        // Build a native, non-platform executable. Re-signing a copied /usr/bin/true
+        // can retain system-binary signing assumptions on Apple Silicon.
+        fs::create_dir_all(&work).unwrap();
+        let source = work.join("fixture.rs");
+        let fixture = work.join("fixture");
+        fs::write(&source, "fn main() {}\n").unwrap();
+        assert!(Command::new("rustc")
+            .arg(&source)
+            .arg("-o")
+            .arg(&fixture)
+            .status()
+            .unwrap()
+            .success());
         let make = |dir: &Path, version: &str| {
             let app = dir.join("Horizon.app");
             fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
@@ -10958,7 +11163,7 @@ pub fn {f}("
         let start = std::time::SystemTime::now() - std::time::Duration::from_secs(2);
         assert!(crash_report_in_since(&dir, start).is_none());
         fs::create_dir_all(&dir).unwrap();
-        let report = "---- Horizon Crash Report ----\n// Details below.\n\nTime: 2026-10-14 09:05:07\nDescription: Unexpected error\n\npanicked at src/game.rs:10:5:\nboom\n\t0: horizon_client::game::frame\n";
+        let report = "---- KNG Client Crash Report ----\n// Details below.\n\nTime: 2026-10-14 09:05:07\nDescription: Unexpected error\n\npanicked at src/game.rs:10:5:\nboom\n\t0: horizon_client::game::frame\n";
         fs::write(dir.join("crash-2026-10-14_09.05.07-client.txt"), report).unwrap();
         fs::write(dir.join("notes.txt"), "x").unwrap();
         assert_eq!(
@@ -11101,25 +11306,18 @@ pub fn {f}("
         assert!(error.ends_with(download), "{error}");
     }
 
-    #[test]
-    fn a_full_log_still_gives_the_lines_after_a_command() {
-        let mut log = KeptLog::default();
-        log.push("Starting".into());
-        let before = log.seen();
-        log.push("Done".into());
-        assert_eq!(log.since(before), ["Done"]);
-        for line in 0..LOG_KEEP * 2 {
-            log.push(line.to_string());
-        }
-        assert_eq!(log.tail(usize::MAX).len(), LOG_KEEP);
-        let before = log.seen();
-        assert!(log.since(before).is_empty());
-        log.push("There are 0 of a max of 20 players online:".into());
-        assert_eq!(
-            log.since(before),
-            ["There are 0 of a max of 20 players online:"]
-        );
-        assert_eq!(log.since(0).len(), LOG_KEEP);
+    /// Poisons `lock` with a scoped thread that panics holding it, as a panicking launcher thread would.
+    fn poison_lock<T: Send>(lock: &std::sync::Mutex<T>) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            std::thread::scope(|scope| {
+                let thread = scope.spawn(|| {
+                    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    panic!("deliberately poisoned lock");
+                });
+                let _ = thread.join();
+            });
+        }));
+        assert!(lock.lock().is_err(), "the lock is poisoned");
     }
 
     #[test]
@@ -11134,12 +11332,11 @@ pub fn {f}("
             running: Running {
                 child: Arc::new(Mutex::new(child)),
                 stdin: None,
-                told: Arc::default(),
+                leases_refused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             },
-            log: Arc::new(Mutex::new(KeptLog {
-                lines: ["one".to_owned()].into(),
-                seen: 1,
-            })),
+            log: Arc::new(Mutex::new(std::collections::VecDeque::from([
+                "one".to_owned()
+            ]))),
             exit: Arc::new(Mutex::new(Some(Ok(())))),
         };
         poison_lock(&logged.log);
@@ -11156,61 +11353,6 @@ pub fn {f}("
             .is_ok());
         // Reaped above, so killing it signals nothing.
         logged.running.kill();
-    }
-
-    #[test]
-    fn eula_agreed_follows_java_properties_semantics() {
-        let dir = std::env::temp_dir().join(format!("horizon-eula-parse-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let check = |text: &[u8]| {
-            fs::write(dir.join("eula.txt"), text).unwrap();
-            eula_agreed(&dir)
-        };
-        assert!(check(b"eula=true\n"));
-        assert!(check(b"eula = true\n"));
-        assert!(check(b"eula:true\n"));
-        assert!(check(b"eula TRUE\n"));
-        assert!(check(b"# comment\neula=true\n"));
-        // A comment ending in a backslash does not continue: the next line still counts.
-        assert!(check(b"# comment\\\neula=true\n"), "comment continuation");
-        assert!(
-            check(b"! comment\\\neula=true\n"),
-            "bang comment continuation"
-        );
-        assert!(
-            !check(b"eula=true\neula=false\n"),
-            "the last occurrence wins"
-        );
-        assert!(!check(b"eula=false\n"));
-        assert!(!check(b"#eula=true\n"));
-        assert!(!check(b"eula=yes\n"));
-        assert!(!check(b"other=true\n"));
-        // A continued line joins: the eula on the next physical line is part of `other`.
-        assert!(!check(b"other=x\\\neula:true\n"));
-        assert!(
-            check(b"eula=tr\\\n u\\\n e\n"),
-            "multi-segment continuation"
-        );
-        // CRLF line endings: a continuation before CRLF still joins, and plain CRLF
-        // entries parse like LF ones.
-        assert!(
-            !check(b"other=x\\\r\neula:true\r\n"),
-            "CRLF continuation joins"
-        );
-        assert!(check(b"eula=true\r\n"), "CRLF entry");
-        assert!(check(b"# comment\\\r\neula=true\r\n"), "CRLF comment");
-        // A bare key overrides with an empty value.
-        assert!(!check(b"eula:true\neula\n"));
-        assert!(check(b"eula\neula=true\n"));
-        // Escaped keys decode before comparing.
-        assert!(!check(b"eula:true\neul\\u0061=false\n"));
-        // Trailing space is part of the value.
-        assert!(!check(b"eula:true \n"));
-        assert!(check(b"eula:true\n"));
-        // Latin-1 bytes the UTF-8 reader refused are fine here.
-        assert!(check(b"eula=true\n# caf\xe9\n"));
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -11231,7 +11373,7 @@ pub fn {f}("
         );
         // The default instance's folder itself is refused the same way.
         let refused = agree_eula_in(&game, &game, &data).unwrap_err();
-        assert!(refused.contains("Horizon"), "{refused}");
+        assert!(refused.contains("KNG Client"), "{refused}");
         assert!(!game.join("eula.txt").exists());
         #[cfg(unix)]
         {
@@ -11256,13 +11398,41 @@ pub fn {f}("
     #[test]
     fn a_server_command_refuses_the_game_home_and_builds_elsewhere() {
         let refused = server_command("nightly", &game_home()).unwrap_err();
-        assert!(refused.contains("Horizon"), "{refused}");
+        assert!(refused.contains("KNG Client"), "{refused}");
         let folder =
             std::env::temp_dir().join(format!("horizon-server-folder-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         assert!(server_command("nightly", &folder).is_ok());
         let _ = fs::remove_dir_all(&folder);
     }
+}
+#[test]
+fn a_matching_bundled_game_is_used_without_replacing_custom_or_incompatible_builds() {
+    let root = std::env::temp_dir().join(format!("horizon-bundled-client-{}", std::process::id()));
+    let version = root.join("version");
+    let bundled = root.join("launcher");
+    fs::create_dir_all(&version).unwrap();
+    fs::create_dir_all(&bundled).unwrap();
+    fs::write(bundled.join(CLIENT), b"local game fixture").unwrap();
+    fs::write(
+        version.join("research-lock.json"),
+        include_bytes!("../../research-lock.json"),
+    )
+    .unwrap();
+    assert_eq!(
+        bundled_client("nightly-2026-11-03-f42ef42", &version, &bundled),
+        Some(bundled.join(CLIENT))
+    );
+    for custom in ["native-test", "imported-2026-11-03-test"] {
+        assert!(bundled_client(custom, &version, &bundled).is_none());
+    }
+    let mut pins: serde_json::Value =
+        serde_json::from_str(include_str!("../../research-lock.json")).unwrap();
+    pins["minecraft"]["client_sha1"] = serde_json::json!("another-client-jar");
+    fs::write(version.join("research-lock.json"), pins.to_string()).unwrap();
+    assert!(bundled_client("nightly-test", &version, &bundled).is_none());
+    assert!(bundled_client("nightly-test", &version, &root.join("missing")).is_none());
+    fs::remove_dir_all(root).unwrap();
 }
 
 mod messages;

@@ -7,99 +7,11 @@ use horizon_launcher::{
 };
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct NamedMod {
-    pub(super) id: String,
-    pub(super) name: String,
-}
-
-/// A display name as the consent sheet may show it: whitespace runs (including the newlines
-/// and control characters a side-loaded manifest could embed) collapsed to one space, trimmed,
-/// and capped, so an untrusted name can neither forge lines in the prompt nor flood it.
-fn clean(raw: &str) -> String {
-    let mut out = String::new();
-    let mut spaced = true;
-    for ch in raw.chars() {
-        if ch.is_whitespace()
-            || ch.is_control()
-            || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        {
-            if !spaced && !out.is_empty() {
-                out.push(' ');
-            }
-            spaced = true;
-        } else {
-            out.push(ch);
-            spaced = false;
-        }
-    }
-    let trimmed = out.trim();
-    if trimmed.chars().count() > 80 {
-        trimmed
-            .chars()
-            .take(80)
-            .collect::<String>()
-            .trim_end()
-            .to_owned()
-    } else {
-        trimmed.to_owned()
-    }
-}
-
-impl NamedMod {
-    pub(super) fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
-        let id = id.into();
-        let name = clean(&name.into());
-        let name = if name.is_empty() { id.clone() } else { name };
-        Self { id, name }
-    }
-
-    /// For a side-loaded / untracked `.hmod` whose manifest `name` is not
-    /// maintainer-reviewed, keep the id visible alongside the manifest name
-    /// (`"Name (id)"`) so two untracked files cannot impersonate a registry mod.
-    pub(super) fn untracked(id: impl Into<String>, manifest_name: impl AsRef<str>) -> Self {
-        let id = id.into();
-        let name = clean(manifest_name.as_ref());
-        let name = if name.is_empty() || name == id {
-            id.clone()
-        } else {
-            format!("{name} ({id})")
-        };
-        Self { id, name }
-    }
-
-    pub(super) fn display_name(&self) -> &str {
-        if self.name.trim().is_empty() {
-            &self.id
-        } else {
-            &self.name
-        }
-    }
-}
-
-/// The source can be a staged update. Its approval and the resumed build
-/// both belong to the original destination, even after a selection change.
-pub(super) struct Build {
-    mods: Vec<NamedMod>,
-    pub source: PathBuf,
-    pub home: PathBuf,
-    pub request: (String, Option<String>, BackUp),
-    pub page: usize,
-    asked: Vec<(String, Option<String>)>,
-    permission: Result<Option<u64>, String>,
-}
-
-impl Build {
-    // Page the display only. Approval always checks the entire group.
-    const PAGE_SIZE: usize = 3;
-
-    pub fn pages(&self) -> usize {
-        self.mods.len().div_ceil(Self::PAGE_SIZE)
-    }
-}
-
 pub(super) enum PendingConsent {
-    Build(Box<Build>),
+    /// Consent to build the named mods in `home`: the instance the build was asked for,
+    /// carried with the request so allowing or cancelling can never land on the instance
+    /// selected by the time the prompt is answered.
+    Build(Vec<String>, PathBuf),
     Toggle(Entry),
     Install(crate::mods_page::InstallRequest),
     Github(Resolved, Option<String>),
@@ -142,14 +54,7 @@ impl PendingConsent {
 
     pub(super) fn name(&self) -> String {
         match self {
-            Self::Build(build) => build
-                .mods
-                .iter()
-                .skip(build.page * Build::PAGE_SIZE)
-                .take(Build::PAGE_SIZE)
-                .map(NamedMod::display_name)
-                .collect::<Vec<_>>()
-                .join(", "),
+            Self::Build(ids, _) => ids.join(", "),
             Self::Toggle(entry) => entry.title.clone(),
             Self::Install(request) => request.display_name().to_owned(),
             Self::Local(m) => m.display_name().to_owned(),
@@ -175,42 +80,17 @@ pub(super) fn resolve(
         if !supported {
             return Err(crate::i18n::tr("Unavailable on this platform").into());
         }
-        let changed = pending.as_ref().is_some_and(|action| match action {
-            PendingConsent::Build(build) => {
-                let (mods, asked) = (&build.mods, &build.asked);
-                let current = horizon_launcher::native_status::enabled_consents(&build.source);
-                current != *asked
-                    || mods.len() != asked.len()
-                    || asked
-                        .iter()
-                        .any(|(id, digest)| digest.is_none() || !mods.iter().any(|m| &m.id == id))
-            }
-            _ => false,
-        });
-        if changed {
-            *pending = None;
-            return Err(crate::i18n::tr(
-                "The mods changed while you were asked, so nothing was allowed. Build again to see what is there now.",
-            )
-            .into());
-        }
         // Consent binds to the named mods as they now stand, where their files can be read
         // here: a build's mods, a turned-on mod. An install being consented to is recorded
         // when its build is asked about, once it is on disk.
         let consented = pending
             .as_ref()
             .map_or_else(Vec::new, |action| match action {
-                PendingConsent::Build(build) => {
-                    // Retain per-package state for pack toggles. Only the
-                    // scoped group grant below permits a build.
-                    build
-                        .asked
-                        .iter()
-                        .filter_map(|(id, digest)| Some((id.clone(), digest.clone()?)))
-                        .chain(horizon_launcher::native_mods::installed_build_grant(
-                            &build.home,
-                            &build.asked,
-                        ))
+                PendingConsent::Build(ids, build_home) => {
+                    horizon_launcher::native_status::enabled_consents(build_home)
+                        .into_iter()
+                        .filter(|(id, digest)| ids.contains(id) && digest.is_some())
+                        .map(|(id, digest)| (id, digest.expect("filtered above")))
                         .collect()
                 }
                 PendingConsent::Toggle(entry) => horizon_launcher::browser::horizon::mod_id(entry)
@@ -220,22 +100,15 @@ pub(super) fn resolve(
                     })
                     .into_iter()
                     .collect(),
-                PendingConsent::Local(m) => {
-                    horizon_launcher::native_status::digest_of_mod(home, &m.id)
-                        .map(|digest| (m.id.clone(), digest))
+                PendingConsent::Local(id) => {
+                    horizon_launcher::native_status::digest_of_mod(home, id)
+                        .map(|digest| (id.clone(), digest))
                         .into_iter()
                         .collect()
                 }
                 PendingConsent::Install(..) | PendingConsent::Github(..) => Vec::new(),
             });
-        if let Some(PendingConsent::Build(build)) = pending.as_ref() {
-            // A stale decision is spent even on error. A fresh question must
-            // observe the new permission before it can start a build.
-            let observed = build.permission.clone();
-            let action = pending.take();
-            settings.record_reviewed_consents(&consented, observed?)?;
-            return Ok(action);
-        } else if consented.is_empty() {
+        if consented.is_empty() {
             settings.allow_native_mods()?;
         } else {
             settings.record_native_mod_consents(&consented)?;
@@ -244,9 +117,12 @@ pub(super) fn resolve(
     }
     if let Some(action) = pending.take() {
         match action {
-            // Declining a build declines the whole group. Leave the player's
-            // selection alone, including dependencies previously in use.
-            PendingConsent::Build(..) => {}
+            PendingConsent::Build(ids, build_home) => {
+                // One rewrite, in the build's own instance: a failure can never leave some
+                // declined mods on, and none in another instance is turned off.
+                let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+                java::set_all_enabled(&build_home, &ids, false)?;
+            }
             PendingConsent::Toggle(entry) => {
                 if let Some(id) = horizon_launcher::browser::horizon::mod_id(&entry) {
                     java::set_enabled(home, id, false)?;
@@ -386,11 +262,8 @@ mod tests {
         java::set_enabled(home.path(), "sample", true).unwrap();
         java::set_enabled(home.path(), "second", true).unwrap();
         java::set_enabled(home.path(), "unrelated", true).unwrap();
-        let mut pending = Some(PendingConsent::build(
-            vec![
-                NamedMod::new("sample", "Sample Mod"),
-                NamedMod::new("second", "Second Mod"),
-            ],
+        let mut pending = Some(PendingConsent::Build(
+            vec!["sample".into(), "second".into()],
             home.path().to_path_buf(),
         ));
         resolve(&mut pending, false, true, &mut settings, home.path()).unwrap();

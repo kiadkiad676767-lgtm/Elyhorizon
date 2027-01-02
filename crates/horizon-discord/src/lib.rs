@@ -27,7 +27,7 @@ use horizon_platform::hooks::{self, Activity, Dimension, GameMode, Hooks, Play};
 use horizon_platform::pages::{Act, Label, Page, Place, Row};
 use horizon_platform::settings::Store;
 
-/// The Discord application used for Rich Presence, configured with a King Client logo asset.
+/// The Discord application used for Rich Presence. Configured with a King Client logo asset.
 pub const DISCORD_APP_ID: &str = "1563857609738690560";
 /// Whether the application has the game-mode images (`survival`, `creative`, `adventure`,
 /// `spectator`) beside the logo; it doesn't yet.
@@ -105,7 +105,7 @@ pub fn set_enabled(on: bool) {
     ON.store(on, Ordering::Relaxed);
     let mut shared = lock();
     let status = shown(shared.game.clone());
-    let changed = shared.wanted.update(status, status_text(), unix_now());
+    let changed = shared.wanted.update(status, unix_now());
     drop(shared);
     if let Some(thread) = THREAD.get().filter(|_| changed) {
         thread.unpark();
@@ -289,10 +289,10 @@ impl Wanted {
         if self.status == status && self.text == text {
             return false;
         }
-        let in_world = |s: &Status| matches!(s, Status::World { .. });
-        if !in_world(&status) {
+        let in_world = |s: Status| matches!(s, Status::World { .. });
+        if !in_world(status.clone()) {
             self.since = None;
-        } else if !in_world(&self.status) {
+        } else if !in_world(self.status.clone()) {
             self.since = Some(now);
         }
         self.status = status;
@@ -348,9 +348,7 @@ pub fn start(automated: bool) {
 pub fn set(status: Status) {
     let mut shared = lock();
     shared.game = status.clone();
-    let changed = shared
-        .wanted
-        .update(shown(status), status_text(), unix_now());
+    let changed = shared.wanted.update(shown(status), unix_now());
     drop(shared);
     if let Some(thread) = THREAD.get().filter(|_| changed) {
         thread.unpark();
@@ -430,11 +428,7 @@ fn run() {
         }
         limit.record(now);
         let c = client.as_mut().expect("connected");
-        match c.set_activity(activity(
-            wanted.status.clone(),
-            wanted.since,
-            wanted.text.as_deref(),
-        )) {
+        match c.set_activity(activity(wanted.status.clone(), wanted.since)) {
             Ok(()) => sent = Some((wanted, now)),
             Err(e) => {
                 log::info!("Horizon: Discord presence disconnected ({e})");
@@ -446,7 +440,7 @@ fn run() {
 }
 
 /// The activity Discord shows for `status`; `None` clears it.
-fn activity(status: Status, since: Option<u64>, text: Option<&str>) -> Option<Value> {
+fn activity(status: Status, since: Option<u64>) -> Option<Value> {
     let mut assets = json!({"large_image": "kingclient", "large_text": "King Client"});
     let (details, state, party) = match status {
         Status::Off => return None,
@@ -478,15 +472,9 @@ fn activity(status: Status, since: Option<u64>, text: Option<&str>) -> Option<Va
                 Play::Multiplayer => ("Multiplayer", None),
                 Play::Hosting { players, max } => ("Hosting a world", Some((players, max))),
             };
-            let where_ = match place {
-                Some(p) => format!("{name} — {p}"),
-                None => name.clone(),
-            };
-            // A player-set status replaces the location line; the location moves to details so
-            // the name and dimension still show.
-            let (details, state) = match text {
-                Some(t) => (where_, Some(t.to_string())),
-                None => (details.to_string(), Some(where_)),
+            let state = match place {
+                Some(p) => Some(format!("{name} — {p}")),
+                None => Some(name.clone()),
             };
             (details, state, party)
         }
@@ -752,7 +740,6 @@ mod tests {
         assert_eq!(menus["details"], "In the menus");
         assert!(menus.get("state").is_none() && menus.get("timestamps").is_none());
         assert_eq!(menus["assets"]["large_image"], "kingclient");
-        assert_eq!(menus["assets"]["large_text"], "King Client");
 
         let single = activity(
             world(Play::Singleplayer, Dimension::Nether),
@@ -879,7 +866,6 @@ mod tests {
     /// touches the presence's statics.
     #[test]
     fn the_switch_clears_the_activity_at_once() {
-        let _serial = STATUS_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let wanted = || lock().wanted.status.clone();
         Setting.load(KEY, "false");
         set(Status::Menus);

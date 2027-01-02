@@ -189,68 +189,43 @@ impl Launcher {
     }
 
     /// Builds the selected instance's native mods, once the player accepted the warning. The
-    /// build stays on the Horizon the instance plays (`native_mods::base_for`), unless the
+    /// build stays on the KNG Client the instance plays (`native_mods::base_for`), unless the
     /// warning was Update's: then it moves to that newer Horizon.
     pub(super) fn build_native(&mut self) {
         self.build_native_on(None, BackUp::Ask)
     }
 
     /// [`Self::build_native`] on `base` when given (an update's newer release or Nightly) instead
-    /// of the Horizon the instance plays; `back_up` is what the player agreed to about
-    /// the worlds saved with mods the build switches off.
-    pub(super) fn build_native_on(&mut self, base: Option<String>, back_up: BackUp) {
-        if let Some(instance) = self.selected_instance().cloned() {
-            self.build_native_for(instance, base, back_up);
-        }
-    }
-
-    /// [`Self::build_native_on`] for `instance` itself, whichever is selected now: the build
-    /// tools' Install resumes the build that failed for it, even if the player selected
-    /// another instance meanwhile. The request is kept (`native_failed_request`), with the
-    /// base it resolves to, so that resume builds what failed.
-    pub(super) fn build_native_for(
-        &mut self,
-        instance: instances::Instance,
-        base: Option<String>,
-        back_up: BackUp,
-    ) {
-        if self.picker.builds.busy() || self.native_step.is_some() {
+    /// of the KNG Client the instance plays; with `back_up`, the player chose to back up the worlds
+    /// saved with mods the build switches off, then build without those mods.
+    pub(super) fn build_native_on(&mut self, base: Option<String>, back_up: bool) {
+        if self.native_step.is_some() {
             return;
         }
-        // A build starting now owns the card: an Install still running for an earlier
-        // failure must not clear or replace this build's end when it finishes.
-        self.native_tools_install = None;
-        // Not an update: it takes the instance's own mods, not those an earlier update got.
-        if base.is_none() {
-            self.native_along = None;
-        }
-        self.native_failed_request = Some((instance.id.clone(), base.clone(), back_up.clone()));
-        let along = self.along(&instance.id, base.as_deref());
-        if let Some(Err(error)) = along.map(|along| held_update::unchanged(&along.instance)) {
-            self.native_along = None;
-            *self.mods.native_update.borrow_mut() = None;
-            self.refuse_native_build(instance.id.clone(), error);
+        let instance = instances::selected();
+        // A mod that cannot be read has no digest to consent to: asking would loop (allow
+        // records nothing for it, the next ask names it again). Report it for repair, as a
+        // build that reached staging always did, and ask about the rest next time.
+        let unreadable = native_status::unreadable_enabled(&instance.home);
+        if !unreadable.is_empty() {
+            let error = trf(
+                "These native mods can't be read, so they can't be allowed: {mods}. \
+                 Remove or reinstall them, then build again.",
+                &[("mods", &unreadable.join(", "))],
+            )
+            .to_string();
+            self.native_log_preflight(&error);
+            self.native_error = Some(error);
             return;
         }
-        let home = self.native_home(&instance, base.as_deref());
-        if self.refuse_unreadable(&instance.id, &home) {
-            return;
-        }
-        // The whole group runs together. A new member, dependency or edit
-        // needs a fresh decision, without changing the selection on Cancel.
-        let unconsented = native_status::unconsented_build(&self.settings, &home, &instance.home);
+        // Consent binds to each native mod as it now stands: a mod never consented to (a
+        // new one, say one a modpack turned on, or one whose files changed since) asks by
+        // name first, even when native mods were allowed before. The card stays under the
+        // question: Cancel goes back to it and turns just those mods off.
+        let unconsented = native_status::unconsented_enabled(&self.settings, &instance.home);
         if !unconsented.is_empty() {
-            let mods = native_status::enabled_names(&home)
-                .into_iter()
-                .filter(|(id, _)| unconsented.contains(id))
-                .map(|(id, manifest_name)| self.native_mod_named(&id, Some(&manifest_name)))
-                .collect();
-            self.pending_consent = Some(PendingConsent::build_for(
-                mods,
-                home,
-                instance.home,
-                (instance.id, base, back_up),
-            ));
+            self.pending_consent = Some(PendingConsent::Build(unconsented, instance.home.clone()));
+            self.native_consent_build = Some((base, back_up));
             return;
         }
         self.pending_consent = None;
@@ -272,7 +247,7 @@ impl Launcher {
         let plays = self.version_of(&instance).cloned();
         let base = base.or_else(|| native_mods::base_for(plays.as_deref(), &self.installed, false));
         let Some(base) = base else {
-            let error = tr("Install Horizon first.").to_string();
+            let error = tr("Install KNG Client first.").to_string();
             self.native_log_preflight(&error);
             self.native_error = Some(error);
             return;
@@ -400,9 +375,7 @@ impl Launcher {
         back_up: BackUp,
     ) -> Snapshot {
         let plays = self.version_of(instance).cloned();
-        let home = self.native_home(instance, Some(&base));
-        let consent =
-            native_status::unconsented_build(&self.settings, &home, &instance.home).is_empty();
+        let consent = native_status::unconsented_enabled(&self.settings, &instance.home).is_empty();
         Snapshot::of(instance, plays, base, back_up, consent)
     }
 

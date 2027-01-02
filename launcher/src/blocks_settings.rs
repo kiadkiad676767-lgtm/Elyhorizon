@@ -21,16 +21,6 @@ impl Launcher {
                 cx.notify();
             },
         ));
-        let show_outdated = switch(
-            "show-outdated-versions",
-            self.settings.show_outdated_versions,
-            &t,
-        )
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.settings.show_outdated_versions = !this.settings.show_outdated_versions;
-            this.save_settings();
-            cx.notify();
-        }));
         // Linux: the launcher's entry in the applications menu (`horizon_launcher::desktop`).
         let menu_entry = switch("desktop-entry", self.settings.desktop_entry(), &t).on_click(
             cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -104,7 +94,7 @@ impl Launcher {
                 backend::VERSION,
                 if horizon_launcher::update_handoff::installs_on_close() {
                     trf(
-                        "{version} installs when you close Horizon",
+                        "{version} installs when you close KNG Client",
                         &[("version", v)],
                     )
                 } else {
@@ -173,7 +163,6 @@ impl Launcher {
                 glass_settings::Built {
                     install: toggle,
                     prune,
-                    show_outdated,
                     menu_entry,
                     cli_path,
                     horizon,
@@ -203,20 +192,8 @@ impl Launcher {
                     .flex_col()
                     .child(group("Account", "user").mt_0())
                     .child(accounts)
-                    .child(
-                        group("Updates", "reload").relative().child(
-                            gpui::canvas(
-                                {
-                                    let slot = self.blocks_updates_top.clone();
-                                    move |bounds, _, _| slot.set(Some(bounds.top()))
-                                },
-                                |_, _, _, _| {},
-                            )
-                            .absolute()
-                            .size_0(),
-                        ),
-                    )
-                    .child(index_row(n + 1, "Horizon", Some(plain(&horizon)), horizon_action, &t))
+                    .child(group("Updates", "reload"))
+                    .child(index_row(n + 1, "KNG Client", Some(plain(&horizon)), horizon_action, &t))
                     .child(index_row(
                         n + 1,
                         tr("Launcher"),
@@ -304,7 +281,7 @@ impl Launcher {
                             n + 11,
                             tr("Applications menu"),
                             Some(plain(if self.settings.desktop_entry() {
-                                "Horizon and its icon are in your desktop's menu."
+                                "KNG Client and its icon are in your desktop's menu."
                             } else {
                                 "Not in your desktop's menu."
                             })),
@@ -363,28 +340,34 @@ impl Launcher {
     }
 
     pub(crate) fn request_native_build_consent(&mut self) {
-        let Some(instance) = self.selected_instance() else {
-            return;
-        };
-        let (id, home) = (instance.id.clone(), instance.home.clone());
-        if self.refuse_unreadable(&id, &home) {
+        self.native_consent_build = None;
+        let home = self.mods.home();
+        // A mod that cannot be read has no digest to consent to: asking would loop (allow
+        // records nothing for it, the next ask names it again), so report it instead, as a
+        // build that reached staging always did.
+        let unreadable = native_status::unreadable_enabled(&home);
+        if !unreadable.is_empty() {
+            self.native_error = Some(
+                trf(
+                    "These native mods can't be read, so they can't be allowed: {mods}. \
+                     Remove or reinstall them, then build again.",
+                    &[("mods", &unreadable.join(", "))],
+                )
+                .to_string(),
+            );
             return;
         }
         // Name the mods never consented to as they now stand; a build refused for having
         // no permission at all has every enabled mod in that set. None left (a stale call)
         // names them all, as before.
-        let unconsented = native_status::unconsented_enabled(&self.settings, &home);
-        let mods = native_status::enabled_names(&home)
-            .into_iter()
-            .filter(|(id, _)| unconsented.is_empty() || unconsented.contains(id))
-            .map(|(id, manifest_name)| self.native_mod_named(&id, Some(&manifest_name)))
-            .collect();
-        self.pending_consent = Some(PendingConsent::build_for(
-            mods,
-            home.clone(),
-            home,
-            (id, None, native_mods::BackUp::Ask),
-        ));
+        let mut ids = native_status::unconsented_enabled(&self.settings, &home);
+        if ids.is_empty() {
+            ids = native_status::enabled(&home)
+                .into_iter()
+                .map(|(id, _, _)| id)
+                .collect();
+        }
+        self.pending_consent = Some(PendingConsent::Build(ids, home));
     }
 
     /// Cancel and Escape share the transition; neither can execute a pending action.
@@ -429,42 +412,6 @@ impl Launcher {
             })
             .filter(|name| !name.is_empty());
         let build = matches!(self.pending_consent, Some(PendingConsent::Build(..)));
-        // The ordinary buttons participate in Tab and controller navigation.
-        // A mouse-only scroll region would hide part of the approved group.
-        let pages = match &self.pending_consent {
-            Some(PendingConsent::Build(group)) if group.pages() > 1 => {
-                let page = group.page;
-                let total = group.pages();
-                let step = |id: &'static str, label: &'static str, next: Option<usize>| {
-                    let button = button(id, label, Kind::Secondary, &t);
-                    let Some(index) = next else {
-                        return disabled(button);
-                    };
-                    button.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if let Some(PendingConsent::Build(group)) = &mut this.pending_consent {
-                            if index < group.pages() {
-                                group.page = index;
-                                cx.notify();
-                            }
-                        }
-                    }))
-                };
-                Some(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(step("native-previous", "Previous", page.checked_sub(1)))
-                        .child(format!("{} / {total}", page + 1))
-                        .child(step(
-                            "native-next",
-                            "Next",
-                            (page + 1 < total).then_some(page + 1),
-                        )),
-                )
-            }
-            _ => None,
-        };
         let bytes = horizon_launcher::rust_toolchain::host().map(|host| host.download_bytes());
         let size = bytes
             .map(storage::format_bytes)
@@ -476,8 +423,7 @@ impl Launcher {
                 .children(name.map(|name| div().w_full().font_weight(FontWeight::BOLD).child(name)))
                 .children(pages)
                 .child(tr("These mods are programs that run inside your game. Like any program you install, they can read and change your files. Allow them only if you trust who made them."))
-                .children(build.then(|| tr("Registry dependencies are native code. Their build scripts and proc macros run during compilation, before the game starts.")))
-                .children(horizon_launcher::rust_toolchain::installed().is_none().then(|| trf("Horizon will first download a compiler ({size}) to build them.", &[("size", &size)])))
+                .children(horizon_launcher::rust_toolchain::installed().is_none().then(|| trf("KNG Client will first download a compiler ({size}) to build them.", &[("size", &size)])))
                 .children(bytes.is_some().then(|| {
                     div().flex().flex_col().gap(px(4.))
                         .child(crate::location_page::data_path(tr("Build data"), &backend::build_dir()))
@@ -510,7 +456,10 @@ impl Launcher {
                             }
                             Err(error) => this.consent_error = Some(error),
                             Ok(Some(action)) => { this.consent_error = None; this.storage_revoke_error = None; match action {
-                                PendingConsent::Build(build) => this.build_native_allowed(*build),
+                                PendingConsent::Build(..) => {
+                                    let (base, back_up) = this.native_consent_build.take().unwrap_or_default();
+                                    this.build_native_on(base, back_up)
+                                }
                                 PendingConsent::Toggle(entry) => this.mods_switch(&entry),
                                 PendingConsent::Install(request) => this.mods_install(request),
                                 PendingConsent::Github(found, only) => this.github_install(found, only),
@@ -857,6 +806,14 @@ impl Launcher {
             action,
             &t,
         ));
+        n += 1;
+        rows = rows.child(index_row(
+            n,
+            tr("Ely.by account"),
+            Some(self.ely_form(cx).into_any_element()),
+            None,
+            &t,
+        ));
         (rows, n)
     }
 
@@ -892,7 +849,9 @@ impl Launcher {
                 .filter(|a| a.uuid == uuid)
                 .and_then(|_| match self.sign_in_state.as_ref() {
                     Some(SignInState::Starting) => Some("Asking Microsoft…"),
-                    Some(SignInState::Code(_)) => Some("Waiting for browser sign-in…"),
+                    Some(SignInState::Code(_) | SignInState::Browser(_)) => {
+                        Some("Waiting for browser sign-in…")
+                    }
                     Some(SignInState::Working(phase)) => Some(phase.label()),
                     _ => None,
                 });
@@ -942,8 +901,10 @@ impl Launcher {
                             generation,
                             account::session::Phase::SigningOut,
                         ));
-                        let result = Accounts::sign_out(account::store(), &uuid)
-                            .map(|accounts| accounts.has_owner(account::store()));
+                        let result = accounts
+                            .remove(account::store(), &uuid)
+                            .and_then(|()| accounts.save())
+                            .map(|()| accounts.can_play(account::store()));
                         let _ = tx.send(Msg::AccountRemoved(uuid, generation, result));
                     });
                     cx.notify();
@@ -958,7 +919,11 @@ impl Launcher {
                 a.name.clone(),
                 Some(
                     div()
-                        .child(tr(if plays {
+                        .child(tr(if a.is_ely() && plays {
+                            "Ely.by account · plays"
+                        } else if a.is_ely() {
+                            "Ely.by account"
+                        } else if plays {
                             "Microsoft account · plays"
                         } else {
                             "Microsoft account"
@@ -1047,9 +1012,17 @@ impl Launcher {
         let configured = account::client_id().is_some();
         let busy = matches!(
             self.sign_in_state,
-            Some(SignInState::Starting | SignInState::Code(_) | SignInState::Working(_))
+            Some(
+                SignInState::Starting
+                    | SignInState::Browser(_)
+                    | SignInState::Code(_)
+                    | SignInState::Working(_)
+            )
         );
-        let detail = match &self.sign_in_state {
+        let microsoft_target = self.sign_in_target.as_ref().filter(|a| !a.is_ely());
+        let microsoft_state = self.sign_in_state.as_ref().filter(|_| !self.ely.active);
+        let detail = match microsoft_state {
+            Some(SignInState::Browser(_)) => div(),
             _ if !configured => div().child(tr(account::NOT_CONFIGURED)),
             Some(SignInState::Starting) => div().child(tr("Asking Microsoft…")),
             Some(SignInState::Working(phase)) => div().child(tr(phase.label())),
@@ -1102,11 +1075,11 @@ impl Launcher {
                 .text_color(t.danger)
                 .child(self.sign_in_error(e)),
             None if self.accounts.accounts.is_empty() => div().child(tr(
-                "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers. It also plays online servers with your name and skin.",
+                "KNG Client needs a Microsoft account that owns Minecraft: Java Edition, like other launchers. It also plays online servers with your name and skin.",
             )),
             None => div().child(tr("Add another account.")),
         };
-        let detail = if let Some(target) = &self.sign_in_target {
+        let detail = if let Some(target) = microsoft_target {
             div()
                 .flex()
                 .flex_col()
@@ -1169,7 +1142,7 @@ impl Launcher {
                     .into_any_element(),
             )
         } else {
-            let target = self.sign_in_target.as_ref().map(|a| a.uuid.clone());
+            let target = microsoft_target.map(|a| a.uuid.clone());
             let targeted = target.is_some();
             // Re-signing one account names it; adding one is Microsoft's own button.
             let sign_in = if targeted {
@@ -1199,7 +1172,7 @@ impl Launcher {
             }
             Some(actions.into_any_element())
         };
-        let title = match &self.sign_in_target {
+        let title = match microsoft_target {
             Some(target) => trf("Sign in again as {name}", &[("name", &target.name)]),
             None if self.accounts.accounts.is_empty() => tr("Microsoft account").to_owned(),
             None => tr("Another account").to_owned(),

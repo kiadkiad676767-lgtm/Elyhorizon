@@ -27,6 +27,10 @@ const NOT_TOOLS: &[&str] = &[
     "server",
     "account sign-in",
     "account list",
+    "account session",
+    // Public development configuration and diagnostics remain CLI-only.
+    "account ely-configure",
+    "account ely-status",
 ];
 
 /// Commands that delete the player's things: their tools need `confirm: true`.
@@ -52,10 +56,6 @@ pub const DESTRUCTIVE: &[&str] = &[
     // It moves the instance's worlds, packs and screenshots to the Trash.
     "instance delete",
 ];
-
-/// The `settings` keys whose new value needs `confirm: true`: they decide whom the account's
-/// sign-in trusts and passes through, and which folders the launcher writes in.
-const GUARDED_SETTINGS: &[&str] = &["proxy", "custom-cert-path", "minecraft-dir", "server-dir"];
 
 /// The horizon-server commands `servers run` may pass without `confirm: true`: they only read. Every
 /// other one changes the server (its settings and who can reach it, operators, the whitelist, bans,
@@ -124,14 +124,6 @@ impl Tool {
     fn needs_confirm(&self, args: &Value) -> bool {
         if self.destructive() {
             return true;
-        }
-        if self.words() == "settings" {
-            // Reading is free; a key that isn't one word is treated as guarded.
-            return args.get("value").is_some_and(|v| !v.is_null())
-                && args
-                    .get("key")
-                    .and_then(Value::as_str)
-                    .is_none_or(|key| GUARDED_SETTINGS.contains(&key));
         }
         if !self.runs_server_commands() {
             return false;
@@ -215,14 +207,6 @@ impl Tool {
                     SERVER_READS.join(", ")
                 ) }),
             );
-        } else if self.words() == "settings" {
-            props.insert(
-                "confirm".into(),
-                json!({ "type": "boolean", "description": format!(
-                    "true once the player agreed: needed to change {}",
-                    GUARDED_SETTINGS.join(", ")
-                ) }),
-            );
         }
         let about = self
             .command
@@ -245,12 +229,7 @@ impl Tool {
     /// The CLI words for a call's arguments.
     pub fn argv(&self, args: &Value) -> Result<Vec<String>, String> {
         if self.needs_confirm(args) && args.get("confirm").and_then(Value::as_bool) != Some(true) {
-            return Err(if self.words() == "settings" {
-                format!(
-                    "{} changes a setting the player has to agree to: ask the player, then call it with confirm: true",
-                    self.name
-                )
-            } else if self.runs_server_commands() {
+            return Err(if self.runs_server_commands() {
                 format!(
                     "{} changes the server unless it runs {}: ask the player, then call it with confirm: true",
                     self.name,
@@ -432,9 +411,6 @@ With No AI on, `mcp` and `agent-config` are hidden and refuse; every other comma
             let mut text = format!("`{}`", tool_name(&path));
             if DESTRUCTIVE.contains(&words.as_str()) {
                 text += ", needs `confirm: true`";
-            } else if words == "settings" {
-                let keys: Vec<String> = GUARDED_SETTINGS.iter().map(|k| format!("`{k}`")).collect();
-                text += &format!(", needs `confirm: true` to change {}", keys.join(", "));
             } else if words == "servers run" {
                 let reads: Vec<String> = SERVER_READS.iter().map(|w| format!("`{w}`")).collect();
                 text += &format!(

@@ -47,7 +47,8 @@ impl Launcher {
         // The screenshot preview shows a code without asking Microsoft for one.
         let state = match &self.sign_in_state {
             _ if sign_in_preview() => Shown::Code("https://www.microsoft.com/link", "K7Q-4MXR"),
-            _ if !configured => Shown::Error(tr(account::NOT_CONFIGURED)),
+            Some(SignInState::Starting) if self.ely.active => Shown::Idle,
+            Some(SignInState::Browser(_)) => Shown::Idle,
             Some(SignInState::Starting) => Shown::Starting("Asking Microsoft…"),
             Some(SignInState::Working(phase)) => Shown::Starting(phase.label()),
             Some(SignInState::Code(code)) => Shown::Code(&code.verification_uri, &code.user_code),
@@ -70,7 +71,7 @@ impl Launcher {
             .child(
                 shell::text(theme::night::CAPTION, shell::c(n.muted))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(tr("Microsoft account").to_string()),
+                    .child(tr("Account").to_string()),
             )
             .child(
                 shell::text(theme::night::TITLE, shell::c(n.ink))
@@ -78,11 +79,11 @@ impl Launcher {
                     .child(tr("Sign in to play").to_string()),
             )
             .child(line(
-                "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers.",
+                "Sign in with Ely.by or a Microsoft account that owns Minecraft to install game files automatically.",
                 n.ink_soft,
             ))
             .child(line(
-                "No Minecraft install needed: Horizon downloads it from Mojang for your account.",
+                "No Minecraft install needed: KNG Client downloads it from Mojang for your account.",
                 n.ink_soft,
             ));
         let raised = || {
@@ -149,15 +150,7 @@ impl Launcher {
                     .on_click(CodeAction::Open.click(cx)),
             ),
             Shown::Starting(_) => None,
-            Shown::Error(_) if !configured => None,
-            Shown::Error(_) if self.sign_in_needs_restart() => Some(
-                shell::action("owner-restart", shell::Action::Main, &t)
-                    .child(shell::label(tr("Restart now")))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.restart_for_sign_in(cx);
-                        cx.notify();
-                    })),
-            ),
+            _ if !configured => None,
             _ => Some(
                 microsoft::sign_in_button("owner-sign-in", &t).on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {
@@ -201,6 +194,7 @@ impl Launcher {
         .max_w_full()
         .p(px(32.))
         .child(body)
+        .child(self.ely_form(cx))
         .child(answers)
         .children(waiting);
         let card = crate::a11y::dialog(
@@ -273,10 +267,10 @@ impl Launcher {
                     .flex_col()
                     .gap(px(8.))
                     .child(ui::text(14., FontWeight::NORMAL, ink::BODY).child(tr(
-                        "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers.",
+                        "KNG Client needs a Microsoft account that owns Minecraft: Java Edition, like other launchers.",
                     )))
                     .child(ui::text(14., FontWeight::NORMAL, ink::BODY).child(tr(
-                        "No Minecraft install needed: Horizon downloads it from Mojang for your account.",
+                        "No Minecraft install needed: KNG Client downloads it from Mojang for your account.",
 ))),
             );
         card = match state {

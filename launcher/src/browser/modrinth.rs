@@ -517,8 +517,8 @@ impl Source for Modrinth {
     }
 
     fn project(&self, id: &str) -> Result<Project, String> {
-        let p = get(&horizon_modrinth::project_url(API, id))?;
-        parse_project(&p).ok_or_else(|| format!("Modrinth: {id} is not a pack Horizon loads."))
+        let p = get(&format!("{API}/project/{}", encode(id)))?;
+        parse_project(&p).ok_or_else(|| format!("Modrinth: {id} is not a pack KNG Client loads."))
     }
 
     fn versions(&self, project: &Project) -> Result<Vec<Version>, String> {

@@ -133,7 +133,7 @@ fn runtime(home: PathBuf, source: Source) -> Option<Runtime> {
     found.java().is_file().then_some(found)
 }
 
-/// Mojang's runtimes Horizon downloaded.
+/// Mojang's runtimes KNG Client downloaded.
 pub fn runtimes_dir() -> PathBuf {
     backend::data_dir().join("minecraft").join("runtime")
 }
@@ -165,6 +165,9 @@ pub fn installed() -> Vec<Runtime> {
     found
 }
 
+/// The Java homes a `PATH` names: each entry that is a `bin` folder holding the `java` program,
+/// taken as the home above it. Windows spells that program `java.exe`, so a plain `java` finds
+/// nothing there and the runtime would be missed.
 /// The homes one level below the installer `parents` (a macOS bundle's home
 /// is its `Contents/Home`), newest name first and deduped — like
 /// `horizon-prepare`'s discovery, so same-major patch releases resolve to
@@ -189,8 +192,6 @@ fn parent_homes(parents: &[PathBuf]) -> Vec<PathBuf> {
     homes
 }
 
-/// The Java homes a `PATH` names: resolve the `java` program (`java.exe` on Windows) first,
-/// since a PATH entry can be an alias or symlink to the actual `bin` folder.
 fn homes_from_path(path: &OsStr) -> Vec<PathBuf> {
     std::env::split_paths(path)
         .filter_map(|dir| {

@@ -85,7 +85,7 @@ pub fn what(file: &Path) -> Result<Dropped, String> {
         // A game build: the program itself, or a release archive around it.
         // Taken on the extension alone, unread, so that `build_import` is the
         // one to say why a file with this name is not a game -- a better answer
-        // than this function's "nothing in it that Horizon reads".
+        // than this function's "nothing in it that KNG Client reads".
         Some("exe" | "gz" | "tgz") => return Ok(Dropped::Build),
         Some("mrpack") => {
             let index = read_index(&mut open(file)?)?;
@@ -106,12 +106,12 @@ pub fn what(file: &Path) -> Result<Dropped, String> {
         // After the build check, which still takes a game build whatever its name.
         Some("hnmod") => {
             return Err(crate::i18n::trf(
-                "{name} is a native mod in the old .hnmod format, which this Horizon no longer loads. Install its current version from the Mods page, or ask its author to republish it as .hmod.",
+                "{name} is a native mod in the old .hnmod format, which this KNG Client no longer loads. Install its current version from the Mods page, or ask its author to republish it as .hmod.",
                 &[("name", &name)],
             ));
         }
         _ => {
-            let kinds = "a .mrpack, a .zip, a .hshader or a Horizon game build";
+            let kinds = "a .mrpack, a .zip, a .hshader or a KNG Client game build";
             return Err(format!("{name} can't be imported: drop {kinds}."));
         }
     }
@@ -149,7 +149,7 @@ pub fn what(file: &Path) -> Result<Dropped, String> {
         return Ok(Dropped::Build);
     }
     Err(format!(
-        "{name} is neither a pack, a shared instance nor a game build: nothing in it that Horizon reads."
+        "{name} is neither a pack, a shared instance nor a game build: nothing in it that KNG Client reads."
     ))
 }
 
@@ -438,8 +438,18 @@ fn fill(
         let relative = f["path"].as_str().unwrap_or_default();
         let to = target(home, relative, java)
             .ok_or_else(|| format!("{relative} isn't a place an instance keeps files."))?;
-        let landed =
-            fetch_listed(&f, &to, progress, fetch).map_err(|e| format!("{relative}: {e}"))?;
+        let file = FileRef {
+            url: f["downloads"][0].as_str().unwrap_or_default().to_string(),
+            name: to.file_name().unwrap().to_string_lossy().into_owned(),
+            size: f["fileSize"].as_u64().unwrap_or(0),
+            sha512: f["hashes"]["sha512"].as_str().map(str::to_ascii_lowercase),
+            sha256: None,
+            sha1: f["hashes"]["sha1"].as_str().map(str::to_ascii_lowercase),
+            primary: true,
+        };
+        let folder = to.parent().expect("inside home");
+        let landed = download::fetch(&file, folder, &|p| progress(&file.name, p))
+            .map_err(|e| format!("{relative}: {e}"))?;
         // What actually landed counts against the same limit too, at the path the download
         // returned (its file name is normalized on the way in, so it can differ from `to`).
         // Each download is held to its declared size, so this stays within what `listed`

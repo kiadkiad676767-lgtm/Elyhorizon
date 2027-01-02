@@ -17,22 +17,17 @@
 //! | BUFFER | 131072 | buffer per stream, clamped to 64–256 KiB |
 //!
 //! An initial URL must use HTTPS (plain http only on the loopback, for test fixtures); redirect
-//! targets must use HTTPS. Retry-After delays are capped at 60 seconds. The first retry after an
-//! early reset or 5xx is prompt (small jitter); repeated failures and timeouts use bounded
-//! exponential backoff, and file slots are released while waiting. Metadata automatic retries
-//! stop after 60 seconds of wall time; explicit Retry-After waits are always honored. Each
-//! destination directory is swept once before use for stale or mismatched partials (and legacy
-//! partials whose owning process has exited).
-use crate::i18n::{tr, trf};
-use futures_util::{
-    future::{BoxFuture, Shared},
-    stream, FutureExt, StreamExt,
-};
+//! targets must use HTTPS. Retry-After delays are capped at 60 seconds. Each destination
+//! directory is swept once before use for stale or mismatched partials (and legacy partials
+//! whose owning process has exited).
+use crate::i18n::tr;
+use futures_util::{stream, StreamExt};
 use reqwest::{header, Client, Response, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
+    fmt::Write as _,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
@@ -48,15 +43,11 @@ use tokio::{
 
 pub const CANCELLED: &str = "Download cancelled. Download again to go on where it stopped.";
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
-const METADATA_RETRY_WALL: Duration = Duration::from_secs(60);
-const PROMPT_RETRY_JITTER_MS: u64 = 10;
 const PARTIAL_PREFIX: &str = ".horizon-partial-";
 const PARTIAL_DATA_SUFFIX: &str = ".part";
 const PARTIAL_META_SUFFIX: &str = ".meta";
 const STALE_PARTIAL_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
-type Sweeps = HashMap<PathBuf, Shared<BoxFuture<'static, ()>>>;
-const MAX_SEGMENTS: usize = 16;
-const PIECES_PER_SEGMENT: usize = 4;
+type Sweeps = HashMap<PathBuf, Arc<tokio::sync::OnceCell<()>>>;
 #[derive(Clone, Debug)]
 pub struct Config {
     pub files: usize,
@@ -141,14 +132,6 @@ struct Counters {
     file_micros: AtomicU64,
     #[cfg(test)]
     readbacks: AtomicU64,
-    /// Stands in for a file system that refuses to set a file's length.
-    #[cfg(test)]
-    set_len_error: Mutex<Option<std::io::ErrorKind>>,
-    /// Stands in for a disk with room for this many bytes of one stream.
-    #[cfg(test)]
-    disk_room: Mutex<Option<u64>>,
-    #[cfg(test)]
-    checkpoint_gate: Mutex<Option<tests::CheckpointGate>>,
 }
 #[derive(Clone, Debug)]
 pub struct Progress {
@@ -383,18 +366,25 @@ impl Downloader {
 
         {
             let clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((kept_key, client)) = &clients.proxy {
-                if kept_key == &key {
-                    return Ok(client.clone());
+            match &proxy {
+                None => return Ok(clients.direct.clone()),
+                Some(spec) => {
+                    if let Some((kept, client)) = &clients.proxy {
+                        if spec == kept {
+                            return Ok(client.clone());
+                        }
+                    }
                 }
             }
         }
-
-        let client = build_client(&self.config, proxy.as_deref(), cert_path.as_deref())?;
-
+        let client = build_client(&self.config, proxy.as_deref())?;
         let mut clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
-        clients.proxy = Some((key, client.clone()));
-
+        if let Some((spec, kept)) = &clients.proxy {
+            if Some(spec) == proxy.as_ref() {
+                return Ok(kept.clone());
+            }
+        }
+        clients.proxy = proxy.map(|spec| (spec, client.clone()));
         Ok(client)
     }
     async fn request(
@@ -405,15 +395,7 @@ impl Downloader {
         cancel: &AtomicBool,
     ) -> Result<Connection<'_>, Failure> {
         let mut url = Url::parse(url).map_err(Failure::permanent)?;
-        // The already-parsed URL answers both questions `secure_url` would re-parse for: https is
-        // secure anywhere, http only on a loopback host (as parsed and normalised by `Url`).
-        // Anything else keeps the original check on the serialised URL.
-        let secure = match url.scheme() {
-            "https" => true,
-            "http" => loopback_host(url.host_str()),
-            _ => crate::proxy::secure_url(url.as_str()),
-        };
-        if !secure {
+        if !crate::proxy::secure_url(url.as_str()) {
             return Err(Failure::permanent(tr("Initial URL must use HTTPS")));
         }
         for _ in 0..=10 {
@@ -422,15 +404,10 @@ impl Downloader {
                 .ok_or_else(|| Failure::permanent("URL has no host"))?;
             let budget = {
                 let mut hosts = self.hosts.lock().unwrap_or_else(|e| e.into_inner());
-                // Borrowed lookup first: the common case (host already known) allocates nothing.
-                match hosts.get(host) {
-                    Some(budget) => budget.clone(),
-                    None => {
-                        let budget = Arc::new(Semaphore::new(self.config.per_host));
-                        hosts.insert(host.to_owned(), budget.clone());
-                        budget
-                    }
-                }
+                hosts
+                    .entry(host)
+                    .or_insert_with(|| Arc::new(Semaphore::new(self.config.per_host)))
+                    .clone()
             };
             let host = cancellable(cancel, budget.acquire_owned()).await?.unwrap();
             let global = cancellable(cancel, self.network.clone().acquire_owned())
@@ -502,33 +479,19 @@ impl Downloader {
         &self,
         attempt: u32,
         after: Duration,
-        prompt: bool,
         cancel: &AtomicBool,
-        slot: Option<&SlotGate>,
     ) -> Result<(), Failure> {
         self.metrics.counters.retried.fetch_add(1, Relaxed);
         let mut random = [0; 8];
         let _ = getrandom::fill(&mut random);
-        let random = u64::from_ne_bytes(random);
-        let jitter = random % 251;
-        let backoff = Duration::from_millis(
-            (250u64.saturating_mul(1u64 << attempt.min(7)) + jitter).min(30_000),
-        );
-        let delay = if after > Duration::ZERO {
-            after.min(MAX_RETRY_AFTER).max(backoff)
-        } else if attempt == 0 && prompt {
-            Duration::from_millis(random % (PROMPT_RETRY_JITTER_MS + 1))
-        } else {
-            backoff
-        };
-        if let Some(slot) = slot {
-            slot.release().await;
-        }
-        cancellable(cancel, tokio::time::sleep(delay)).await?;
-        if let Some(slot) = slot {
-            slot.acquire(cancel).await?;
-        }
-        Ok(())
+        let jitter = u64::from_ne_bytes(random) % 251;
+        cancellable(
+            cancel,
+            tokio::time::sleep(after.min(MAX_RETRY_AFTER).max(Duration::from_millis(
+                (250u64.saturating_mul(1u64 << attempt.min(7)) + jitter).min(30_000),
+            ))),
+        )
+        .await
     }
     /// A failed stream retains only bytes flushed to disk. Reusing them requires a strong ETag.
     ///
@@ -539,10 +502,8 @@ impl Downloader {
         &self,
         artifact: &Artifact,
         partial: &PartialPaths,
-        lease: &Lease,
         target: PieceTarget<'_>,
         cancel: &AtomicBool,
-        slot: Option<&SlotGate>,
     ) -> Result<Option<(u64, String)>, Failure> {
         let (bounds, mut validator, mut copied, save_single_meta) = match target {
             PieceTarget::Single {
@@ -619,80 +580,38 @@ impl Downloader {
                 {
                     return Err(Failure::range("Inconsistent Content-Length"));
                 }
-                let meta_to_save = if save_single_meta && !meta_saved {
-                    validator.as_ref().map(|etag| PartialMeta {
-                        sha1: artifact.sha1.to_ascii_lowercase(),
-                        size: artifact.size,
-                        etag: Some(etag.clone()),
-                        chunk: None,
-                        completed: Vec::new(),
-                    })
-                } else {
-                    None
-                };
-                meta_saved = meta_to_save.is_some() || meta_saved;
-                // Open, the meta write and the seek are three sequential steps on the same two
-                // paths before the first byte: one blocking task instead of three dispatches.
-                let data_path = partial.data.clone();
-                let meta_path = partial.meta.clone();
-                let truncate = !ranged;
-                let seek_to = start + copied;
-                let file = lease
-                    .mutate(move || {
-                        let mut file = std::fs::OpenOptions::new()
-                            .create(true)
-                            .write(true)
-                            .truncate(truncate)
-                            .open(&data_path)?;
-                        if let Some(meta) = &meta_to_save {
-                            if let Ok(bytes) = serde_json::to_vec(meta) {
-                                let _ = std::fs::write(&meta_path, bytes);
-                            }
-                        }
-                        std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(seek_to))?;
-                        Ok(file)
-                    })
+                let mut file = fs::OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(!ranged)
+                    .open(&partial.data)
                     .await?;
-                // A stream that will only ever carry `expected` bytes needs no larger buffer than
-                // that (still at least 1 KiB, still capped by the configured per-stream buffer):
-                // most files are far smaller than the buffer, and its allocation is per file.
-                let capacity = expected.map_or(self.config.buffer, |n| {
-                    (n as usize).clamp(1024, self.config.buffer)
-                });
-                let mut writer = PieceWriter {
-                    file: Some(file),
-                    buffer: Vec::with_capacity(capacity),
-                };
+                if save_single_meta && !meta_saved {
+                    if let Some(etag) = validator.as_ref() {
+                        let meta = PartialMeta {
+                            sha1: artifact.sha1.to_ascii_lowercase(),
+                            size: artifact.size,
+                            etag: Some(etag.clone()),
+                            chunk: None,
+                            completed: Vec::new(),
+                        };
+                        save_meta(&partial.meta, &meta).await;
+                        meta_saved = true;
+                    }
+                }
+                file.seek(std::io::SeekFrom::Start(start + copied)).await?;
+                let mut writer = BufWriter::with_capacity(self.config.buffer, file);
                 let mut hasher = (!ranged).then(Sha1::new);
                 let mut received = 0;
                 // Cancel network waits, not a flush that owns the file and buffer.
                 let stop = cancelled(cancel);
                 tokio::pin!(stop);
                 let body = async {
-                    loop {
-                        let chunk = tokio::select! {
-                            biased;
-                            _ = &mut stop => return Err(Failure::permanent(CANCELLED)),
-                            chunk = response.chunk() => chunk?,
-                        };
-                        let Some(chunk) = chunk else { break };
+                    while let Some(chunk) = cancellable(cancel, response.chunk()).await?? {
                         if expected.is_some_and(|n| received + chunk.len() as u64 > n) {
                             return Err(Failure::range("Response exceeds expected length"));
                         }
-                        #[cfg(test)]
-                        {
-                            let room = *self.metrics.counters.disk_room.lock().unwrap();
-                            if let Some(room) = room.filter(|&r| received + chunk.len() as u64 > r)
-                            {
-                                writer
-                                    .write(lease, &chunk[..(room - received) as usize])
-                                    .await?;
-                                return Err(
-                                    std::io::Error::from(std::io::ErrorKind::StorageFull).into()
-                                );
-                            }
-                        }
-                        writer.write(lease, &chunk).await?;
+                        writer.write_all(&chunk).await?;
                         if let Some(hash) = &mut hasher {
                             hash.update(&chunk);
                         }
@@ -717,7 +636,7 @@ impl Downloader {
             match result {
                 Ok(digest) => return Ok(digest),
                 Err(e) if e.retry && attempt < self.config.retries => {
-                    self.pause(attempt, e.after, e.prompt, cancel, slot).await?;
+                    self.pause(attempt, e.after, cancel).await?;
                 }
                 Err(e) => return Err(e),
             }
@@ -728,11 +647,9 @@ impl Downloader {
         &self,
         artifact: &Artifact,
         partial: &PartialPaths,
-        lease: &Lease,
         cancel: &AtomicBool,
-        mut saved_meta: Option<PartialMeta>,
-        slot: Option<&SlotGate>,
     ) -> Result<Option<(u64, String)>, Failure> {
+        let mut saved_meta = load_meta(&partial.meta, artifact).await;
         if let Some(size) = artifact.size.filter(|&size| {
             size >= self.config.threshold
                 && size > self.config.minimum_segment
@@ -745,7 +662,7 @@ impl Downloader {
                     .await
                 {
                     Err(e) if e.retry && attempt < self.config.retries => {
-                        self.pause(attempt, e.after, e.prompt, cancel, slot).await?;
+                        self.pause(attempt, e.after, cancel).await?;
                         attempt += 1;
                     }
                     result => break result,
@@ -770,46 +687,89 @@ impl Downloader {
                     drop(probe);
                     if valid {
                         let existing_len = fs::metadata(&partial.data).await.map(|m| m.len()).ok();
-                        // Bytes one stream left behind are resumed below, not truncated here.
-                        let single_part = saved_meta.as_ref().is_some_and(|m| {
-                            m.chunk.is_none() && validator.is_some() && m.etag == validator
-                        }) && existing_len
-                            .is_some_and(|len| len > 0 && len <= size);
-                        // Segments are written into a file that already has its whole length.
-                        if !single_part {
-                            let resumed = saved_meta.take().filter(|m| {
-                                m.chunk.is_some_and(|c| {
-                                    c > 0 && size.div_ceil(c) <= u64::from(u64::BITS)
-                                }) && validator.is_some()
-                                    && m.etag == validator
-                                    && existing_len == Some(size)
-                            });
-                            let meta = match resumed {
-                                Some(meta) => Some(meta),
-                                None => {
-                                    let chunk = self.config.minimum_segment.max(size.div_ceil(
-                                        (self.config.segments * PIECES_PER_SEGMENT) as u64,
-                                    ));
-                                    let meta = PartialMeta {
-                                        sha1: artifact.sha1.to_ascii_lowercase(),
-                                        size: Some(size),
-                                        etag: validator,
-                                        chunk: Some(chunk),
-                                        completed: Vec::new(),
-                                    };
-                                    self.preallocate(partial, lease, size, meta).await?
+                        let resumed_meta = saved_meta.as_ref().filter(|m| {
+                            m.chunk.is_some_and(|c| c > 0)
+                                && validator.is_some()
+                                && m.etag == validator
+                                && existing_len == Some(size)
+                        });
+                        let (chunk, meta_state, completed_set) =
+                            if let Some(meta) = resumed_meta.cloned() {
+                                let chunk = meta.chunk.unwrap();
+                                let done: HashSet<u64> = meta.completed.iter().copied().collect();
+                                (chunk, meta, done)
+                            } else {
+                                // More chunks than connections let a fast stream take over a slow one's remaining work.
+                                let chunk = self
+                                    .config
+                                    .minimum_segment
+                                    .max(size.div_ceil((self.config.segments * 4) as u64));
+                                fs::OpenOptions::new()
+                                    .create(true)
+                                    .write(true)
+                                    .truncate(true)
+                                    .open(&partial.data)
+                                    .await?
+                                    .set_len(size)
+                                    .await?;
+                                let meta = PartialMeta {
+                                    sha1: artifact.sha1.to_ascii_lowercase(),
+                                    size: Some(size),
+                                    etag: validator.clone(),
+                                    chunk: Some(chunk),
+                                    completed: Vec::new(),
+                                };
+                                if validator.is_some() {
+                                    save_meta(&partial.meta, &meta).await;
+                                } else {
+                                    let _ = fs::remove_file(&partial.meta).await;
                                 }
+                                (chunk, meta, HashSet::new())
                             };
-                            if let Some(meta) = meta {
-                                match self
-                                    .segments(artifact, partial, lease, cancel, meta, slot)
-                                    .await
-                                {
-                                    Ok(()) => return Ok(None),
-                                    Err(e) if e.range => lease.drain().await,
-                                    Err(e) => return Err(e),
+                        let state = Arc::new(tokio::sync::Mutex::new(meta_state));
+                        let remaining: Vec<u64> = (0..size.div_ceil(chunk))
+                            .filter(|i| !completed_set.contains(i))
+                            .collect();
+                        let mut work = stream::iter(remaining.into_iter().map(|i| {
+                            let state = state.clone();
+                            let validator = validator.as_deref();
+                            async move {
+                                self.piece(
+                                    artifact,
+                                    partial,
+                                    PieceTarget::Segment {
+                                        start: i * chunk,
+                                        end: ((i + 1) * chunk).min(size) - 1,
+                                        total: size,
+                                        validator,
+                                    },
+                                    cancel,
+                                )
+                                .await?;
+                                if validator.is_some() {
+                                    let mut guard = state.lock().await;
+                                    guard.completed.push(i);
+                                    guard.completed.sort_unstable();
+                                    guard.completed.dedup();
+                                    save_meta(&partial.meta, &guard).await;
                                 }
+                                Ok::<(), Failure>(())
                             }
+                        }))
+                        .buffer_unordered(self.config.segments);
+                        let mut segmented_result = Ok(());
+                        while let Some(res) = work.next().await {
+                            if let Err(e) = res {
+                                segmented_result = Err(e);
+                                break;
+                            }
+                        }
+                        match segmented_result {
+                            Ok(()) => return Ok(None),
+                            Err(e) if e.range => {
+                                saved_meta = None;
+                            }
+                            Err(e) => return Err(e),
                         }
                     }
                 }
@@ -837,30 +797,26 @@ impl Downloader {
                     .piece(
                         artifact,
                         partial,
-                        lease,
                         PieceTarget::Single {
                             validator: meta.etag.as_deref(),
                             initial_copied: disk_len,
                         },
                         cancel,
-                        slot,
                     )
                     .await
                 {
                     Ok(_) => return Ok(None),
                     Err(e) if e.range => {
-                        partial.remove(lease).await?;
+                        partial.remove().await;
                         return self
                             .piece(
                                 artifact,
                                 partial,
-                                lease,
                                 PieceTarget::Single {
                                     validator: None,
                                     initial_copied: 0,
                                 },
                                 cancel,
-                                slot,
                             )
                             .await;
                     }
@@ -868,39 +824,29 @@ impl Downloader {
                 }
             }
         }
-        let path = partial.meta.clone();
-        lease
-            .mutate(move || {
-                let _ = std::fs::remove_file(path);
-                Ok(())
-            })
-            .await?;
+        let _ = fs::remove_file(&partial.meta).await;
         match self
             .piece(
                 artifact,
                 partial,
-                lease,
                 PieceTarget::Single {
                     validator: None,
                     initial_copied: 0,
                 },
                 cancel,
-                slot,
             )
             .await
         {
             Err(e) if e.range => {
-                partial.remove(lease).await?;
+                partial.remove().await;
                 self.piece(
                     artifact,
                     partial,
-                    lease,
                     PieceTarget::Single {
                         validator: None,
                         initial_copied: 0,
                     },
                     cancel,
-                    slot,
                 )
                 .await
             }
@@ -1078,67 +1024,21 @@ impl Downloader {
                     }
                 }
             };
-            let permit = cancellable(cancel, lock.acquire_owned()).await?.unwrap();
-            let lease = Lease(Arc::new(RwLock::new(permit)));
-            // A retry must reacquire its slot without competing with a waiter for this path.
-            let slot = SlotGate::new(self.files.clone(), self.metrics.clone());
-            slot.acquire(cancel).await?;
+            let _unique = cancellable(cancel, lock.acquire()).await?.unwrap();
+            let _file = cancellable(cancel, self.files.acquire()).await?.unwrap();
+            let _active = Count::new(&self.metrics.counters.active);
             let parent = artifact
                 .path
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
             cancellable(cancel, self.sweep(parent)).await?;
-            let partial = PartialPaths::for_artifact(parent, artifact);
-            // The pre-transfer checks — is the destination already the right file, is there a
-            // resumable partial, does the parent directory exist — are sequential reads of three
-            // known paths: one blocking task instead of three-plus dispatches, in the same order
-            // and with the same outcomes (an already-valid destination still skips everything).
-            let dest = artifact.path.clone();
-            let meta_path = partial.meta.clone();
-            let parent_path = parent.to_path_buf();
-            let sha1 = artifact.sha1.clone();
-            let expected_size = artifact.size;
-            let buffer = self.config.buffer;
-            // Dropping the `JoinHandle` in `cancellable` would detach the blocking task, which
-            // then hashed on to the end of the file nobody wants any more. The guard signals the
-            // stop flag when this future goes away (cancelled or otherwise finished), and the
-            // hash loop checks it between reads, so a cancelled validation actually stops.
-            let stop = Arc::new(AtomicBool::new(false));
-            let _stop_on_drop = StopOnDrop(stop.clone());
-            let (already_valid, saved_meta, parent_is_dir) = cancellable(
-                cancel,
-                tokio::task::spawn_blocking(move || -> Result<_, Failure> {
-                    let already_valid = valid_sync(&sha1, expected_size, &dest, buffer, &stop)?;
-                    let (saved_meta, parent_is_dir) = if already_valid {
-                        (None, false)
-                    } else {
-                        (
-                            std::fs::read(&meta_path)
-                                .ok()
-                                .and_then(|bytes| parse_meta(&bytes, &sha1, expected_size)),
-                            std::fs::metadata(&parent_path).is_ok_and(|m| m.is_dir()),
-                        )
-                    };
-                    Ok((already_valid, saved_meta, parent_is_dir))
-                }),
-            )
-            .await?
-            .map_err(|e| Failure::permanent(e.to_string()))??;
-            if already_valid {
+            if cancellable(cancel, valid(artifact, &artifact.path, self.config.buffer)).await?? {
                 return Ok(());
             }
-            // Anything but an existing directory (missing, deleted since, not a directory) takes
-            // the original create path, errors included.
-            if !parent_is_dir {
-                let parent = parent.to_owned();
-                lease
-                    .mutate(move || Ok(std::fs::create_dir_all(parent)?))
-                    .await?;
-            }
-            let streaming = self
-                .transfer(artifact, &partial, &lease, cancel, saved_meta, Some(&slot))
-                .await?;
+            fs::create_dir_all(parent).await?;
+            let partial = PartialPaths::for_artifact(parent, artifact);
+            let streaming = self.transfer(artifact, &partial, cancel).await?;
             let verified = match streaming {
                 Some((size, digest)) => {
                     artifact.size.is_none_or(|expected| size == expected)
@@ -1152,7 +1052,7 @@ impl Downloader {
                 }
             };
             if !verified {
-                partial.remove(&lease).await?;
+                partial.remove().await;
                 return Err(Failure::permanent(
                     "Downloaded size or SHA-1 does not match the manifest",
                 ));
@@ -1160,20 +1060,8 @@ impl Downloader {
             if cancel.load(Relaxed) {
                 return Err(Failure::permanent(CANCELLED));
             }
-            // Commit point: after this final cancellation check, publication and cleanup
-            // run together under the lease even if a sibling drops this future.
-            let PartialPaths {
-                data: partial_data,
-                meta: partial_meta,
-            } = partial;
-            let dest = artifact.path.clone();
-            lease
-                .mutate(move || {
-                    std::fs::rename(&partial_data, &dest)?;
-                    let _ = std::fs::remove_file(&partial_meta);
-                    Ok(())
-                })
-                .await?;
+            fs::rename(&partial.data, &artifact.path).await?;
+            let _ = fs::remove_file(&partial.meta).await;
             Ok(())
         }
         .await;
@@ -1326,16 +1214,7 @@ impl Downloader {
                     if connection.response.status() != StatusCode::OK {
                         return Err(Failure::permanent("Unexpected partial metadata response"));
                     }
-                    // A known Content-Length reserves the body in one exact allocation instead
-                    // of doubling growth (realloc copies plus a retained capacity overshoot of
-                    // up to a body-length); capped by the limit below so a lying header cannot
-                    // preallocate past it.
-                    let mut body = Vec::with_capacity(
-                        connection
-                            .response
-                            .content_length()
-                            .map_or(0, |n| (n.min(16 << 20)) as usize),
-                    );
+                    let mut body = Vec::new();
                     while let Some(chunk) =
                         cancellable(cancel, connection.response.chunk()).await??
                     {
@@ -1354,14 +1233,7 @@ impl Downloader {
                 match result {
                     Ok(body) => return Ok(body),
                     Err(e) if e.retry && attempt < self.config.retries => {
-                        // Bound automatic metadata retries so a black-holed host cannot stretch
-                        // the default retries into minutes; explicit Retry-After stays honored.
-                        if e.after.is_zero() && started.elapsed() >= METADATA_RETRY_WALL {
-                            return Err(e.message);
-                        }
-                        if let Err(cancel_err) =
-                            self.pause(attempt, e.after, e.prompt, cancel, None).await
-                        {
+                        if let Err(cancel_err) = self.pause(attempt, e.after, cancel).await {
                             return Err(cancel_err.message);
                         }
                     }
@@ -1416,69 +1288,6 @@ struct PartialMeta {
     #[serde(default)]
     completed: Vec<u64>,
 }
-/// Blocking jobs keep the same destination permit even if their waiter disappears.
-/// Shared guards let disjoint ranges write in parallel; an exclusive guard fences
-/// any abandoned jobs before reusing the partial for a single-stream fallback.
-struct Lease(Arc<RwLock<OwnedSemaphorePermit>>);
-impl Lease {
-    async fn mutate<T: Send + 'static>(
-        &self,
-        job: impl FnOnce() -> Result<T, Failure> + Send + 'static,
-    ) -> Result<T, Failure> {
-        let guard = self.0.clone().read_owned().await;
-        tokio::task::spawn_blocking(move || {
-            let _guard = guard;
-            job()
-        })
-        .await
-        .map_err(Failure::permanent)?
-    }
-
-    async fn drain(&self) {
-        drop(self.0.write().await);
-    }
-}
-
-/// Tokio's File can detach an in-flight write on drop. Move the file and its
-/// reusable buffer into a leased job instead, including on the last short write.
-struct PieceWriter {
-    file: Option<std::fs::File>,
-    buffer: Vec<u8>,
-}
-impl PieceWriter {
-    async fn write(&mut self, lease: &Lease, mut bytes: &[u8]) -> Result<(), Failure> {
-        while !bytes.is_empty() {
-            let room = self.buffer.capacity() - self.buffer.len();
-            if room == 0 {
-                self.flush(lease).await?;
-                continue;
-            }
-            let (prefix, rest) = bytes.split_at(room.min(bytes.len()));
-            self.buffer.extend_from_slice(prefix);
-            bytes = rest;
-        }
-        Ok(())
-    }
-
-    async fn flush(&mut self, lease: &Lease) -> Result<(), Failure> {
-        if self.buffer.is_empty() {
-            return Ok(());
-        }
-        let mut file = self.file.take().unwrap();
-        let mut buffer = std::mem::take(&mut self.buffer);
-        let (file, buffer) = lease
-            .mutate(move || {
-                std::io::Write::write_all(&mut file, &buffer)?;
-                buffer.clear();
-                Ok((file, buffer))
-            })
-            .await?;
-        self.file = Some(file);
-        self.buffer = buffer;
-        Ok(())
-    }
-}
-
 struct PartialPaths {
     data: PathBuf,
     meta: PathBuf,
@@ -1491,16 +1300,9 @@ impl PartialPaths {
             meta: parent.join(format!("{PARTIAL_PREFIX}{key}{PARTIAL_META_SUFFIX}")),
         }
     }
-    async fn remove(&self, lease: &Lease) -> Result<(), Failure> {
-        let data = self.data.clone();
-        let meta = self.meta.clone();
-        lease
-            .mutate(move || {
-                let _ = std::fs::remove_file(data);
-                let _ = std::fs::remove_file(meta);
-                Ok(())
-            })
-            .await
+    async fn remove(&self) {
+        let _ = fs::remove_file(&self.data).await;
+        let _ = fs::remove_file(&self.meta).await;
     }
 }
 fn partial_key(artifact: &Artifact) -> String {
@@ -1509,39 +1311,25 @@ fn partial_key(artifact: &Artifact) -> String {
         hash.update(name.as_encoded_bytes());
     }
     hash.update(b"\0");
-    // The manifest SHA-1 lower-cased, hashed a stack-sized piece at a time: no allocation for a
-    // string whose lowercase form is thrown away right after.
-    let mut lower = [0u8; 64];
-    for piece in artifact.sha1.as_bytes().chunks(lower.len()) {
-        for (slot, &byte) in lower.iter_mut().zip(piece) {
-            *slot = byte.to_ascii_lowercase();
-        }
-        hash.update(&lower[..piece.len()]);
-    }
+    hash.update(artifact.sha1.to_ascii_lowercase().as_bytes());
     hash.update(b"\0");
     if let Some(size) = artifact.size {
         hash.update(size.to_le_bytes());
     }
     let digest = hash.finalize();
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = [0u8; 32];
-    for (index, &byte) in digest[..16].iter().enumerate() {
-        encoded[index * 2] = HEX[(byte >> 4) as usize];
-        encoded[index * 2 + 1] = HEX[(byte & 0xf) as usize];
+    let mut key = String::with_capacity(32);
+    for byte in &digest[..16] {
+        let _ = write!(&mut key, "{byte:02x}");
     }
-    String::from_utf8(encoded.to_vec()).expect("hex digits are ASCII")
+    key
 }
 fn is_strong_etag_value(value: &str) -> bool {
     value.len() >= 2 && value.starts_with('"') && value.ends_with('"')
 }
-#[cfg(test)]
 async fn load_meta(path: &Path, artifact: &Artifact) -> Option<PartialMeta> {
     let bytes = fs::read(path).await.ok()?;
-    parse_meta(&bytes, &artifact.sha1, artifact.size)
-}
-fn parse_meta(bytes: &[u8], sha1: &str, size: Option<u64>) -> Option<PartialMeta> {
-    let meta: PartialMeta = serde_json::from_slice(bytes).ok()?;
-    if !meta.sha1.eq_ignore_ascii_case(sha1) || meta.size != size {
+    let meta: PartialMeta = serde_json::from_slice(&bytes).ok()?;
+    if !meta.sha1.eq_ignore_ascii_case(&artifact.sha1) || meta.size != artifact.size {
         return None;
     }
     if meta
@@ -1553,13 +1341,9 @@ fn parse_meta(bytes: &[u8], sha1: &str, size: Option<u64>) -> Option<PartialMeta
     }
     Some(meta)
 }
-/// Renamed into place under the destination lease so readers only see whole snapshots.
-fn save_meta(path: &Path, meta: &PartialMeta) {
+async fn save_meta(path: &Path, meta: &PartialMeta) {
     if let Ok(bytes) = serde_json::to_vec(meta) {
-        let next = path.with_extension("meta.next");
-        if std::fs::write(&next, bytes).is_ok() {
-            let _ = std::fs::rename(next, path);
-        }
+        let _ = fs::write(path, bytes).await;
     }
 }
 fn sweep_partials(parent: &Path) {
@@ -1598,10 +1382,7 @@ fn sweep_partials_at(parent: &Path, now: SystemTime, max_age: Duration) {
         }
         // Deterministic resumable partials (.horizon-partial-<32-hex>.{part,meta}).
         if let Some(rest) = name.strip_prefix(PARTIAL_PREFIX) {
-            // A meta that `save_meta` staged and never renamed.
-            if rest.ends_with(".meta.next") {
-                let _ = std::fs::remove_file(entry.path());
-            } else if let Some(key) = rest.strip_suffix(PARTIAL_DATA_SUFFIX) {
+            if let Some(key) = rest.strip_suffix(PARTIAL_DATA_SUFFIX) {
                 if key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit()) {
                     partials.entry(key.to_owned()).or_default().0 = Some(entry.path());
                 }
@@ -1683,22 +1464,6 @@ fn strong_etag(response: &Response) -> Option<String> {
         .and_then(|s| s.to_str().ok())
         .filter(|s| is_strong_etag_value(s))
         .map(str::to_owned)
-}
-/// Whether a parsed URL's host is this computer, allocation-free: the host of a parsed `Url` is
-/// already normalised (lower-case domain, canonical IP spellings), so the brackets, trailing dot
-/// and case that `proxy::loopback`/`net::local` strip from a re-parsed host are handled in place.
-fn loopback_host(host: Option<&str>) -> bool {
-    let Some(host) = host else {
-        return false;
-    };
-    let host = host.trim_matches(['[', ']']).trim_end_matches('.');
-    host.eq_ignore_ascii_case("localhost")
-        || host.len() >= b".localhost".len()
-            && host.as_bytes()[host.len() - b".localhost".len()..]
-                .eq_ignore_ascii_case(b".localhost")
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
 }
 async fn cancellable<T, F>(cancel: &AtomicBool, future: F) -> Result<T, Failure>
 where

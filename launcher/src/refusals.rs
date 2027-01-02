@@ -8,7 +8,7 @@ use std::process::Command;
 /// horizon-mod-package).
 const LEASES_REFUSED: i32 = 78;
 
-/// Whether `command` runs Horizon's own game with nothing in front of it. Only then is its exit
+/// Whether `command` runs KNG Client's own game with nothing in front of it. Only then is its exit
 /// code the game's: a Java instance, a wrapper or a Unix pre-launch script can end with 78 too.
 /// The launch plan's record of the game's command before wrappers (`run_leases::snapshot`)
 /// decides, not the program's name: a wrapper may be called like the client.
@@ -73,10 +73,14 @@ pub fn exit_error(direct: bool, status: std::process::ExitStatus) -> ExitError {
 }
 
 fn exit_text(direct: bool, code: Option<i32>, status: &str) -> ExitError {
-    if direct && code == Some(LEASES_REFUSED) {
-        ExitError::LeasesRefused(tr("Horizon stopped before starting because its folders weren't marked as in use. Press Play again.").into())
-    } else {
-        ExitError::Process(format!("Exited with {status}"))
+    let leases_refused = direct && code == Some(LEASES_REFUSED);
+    let text = match leases_refused {
+        true => tr("KNG Client stopped before starting because its folders weren't marked as in use. Press Play again.").into(),
+        false => format!("Exited with {status}"),
+    };
+    ExitError {
+        text,
+        leases_refused,
     }
 }
 
@@ -219,18 +223,18 @@ pub(crate) fn unsupported_filesystem(folder: Option<&Path>, data: &Path) -> Stri
 fn unsupported_text(folder: Option<&Path>, data: &Path, environment: bool) -> String {
     match folder {
         Some(folder) if folder == data && environment => trf(
-            "Horizon can't use {folder}: its file system isn't supported. Set HORIZON_LAUNCHER_HOME to a folder on a local drive.",
+            "KNG Client can't use {folder}: its file system isn't supported. Set HORIZON_LAUNCHER_HOME to a folder on a local drive.",
             &[("folder", &shown(folder))],
         ),
         Some(folder) if folder == data => trf(
-            "Horizon can't use {folder}: its file system isn't supported. Move the launcher's data to a local drive in Settings > About > Data folder.",
+            "KNG Client can't use {folder}: its file system isn't supported. Move the launcher's data to a local drive in Settings > About > Data folder.",
             &[("folder", &shown(folder))],
         ),
         Some(folder) => trf(
-            "Horizon can't use {folder}: its file system isn't supported. It must be on a local drive.",
+            "KNG Client can't use {folder}: its file system isn't supported. It must be on a local drive.",
             &[("folder", &shown(folder))],
         ),
-        None => tr("A folder Horizon uses is on a file system it doesn't support. Keep the launcher's data and game folders on a local drive.").into(),
+        None => tr("A folder KNG Client uses is on a file system it doesn't support. Keep the launcher's data and game folders on a local drive.").into(),
     }
 }
 
@@ -445,7 +449,10 @@ mod tests {
         let generic = |text: &str| ExitError::Process(text.into());
         assert_eq!(
             exit_text(true, Some(78), "exit code: 78"),
-            ExitError::LeasesRefused("Horizon stopped before starting because its folders weren't marked as in use. Press Play again.".into())
+            ExitError {
+                text: "KNG Client stopped before starting because its folders weren't marked as in use. Press Play again.".into(),
+                leases_refused: true,
+            }
         );
         assert_eq!(
             exit_text(false, Some(78), "exit code: 78"),
@@ -597,20 +604,20 @@ mod tests {
         let game = Path::new("/mnt/nfs/survival");
         assert_eq!(
             unsupported_text(Some(data), data, false),
-            "Horizon can't use /home/player/.local/share/horizon-launcher: its file system isn't supported. Move the launcher's data to a local drive in Settings > About > Data folder."
+            "KNG Client can't use /home/player/.local/share/horizon-launcher: its file system isn't supported. Move the launcher's data to a local drive in Settings > About > Data folder."
         );
         assert_eq!(
             unsupported_text(Some(data), data, true),
-            "Horizon can't use /home/player/.local/share/horizon-launcher: its file system isn't supported. Set HORIZON_LAUNCHER_HOME to a folder on a local drive."
+            "KNG Client can't use /home/player/.local/share/horizon-launcher: its file system isn't supported. Set HORIZON_LAUNCHER_HOME to a folder on a local drive."
         );
         // An instance on NFS, with the data folder local: the instance is named, not the data.
         assert_eq!(
             unsupported_text(Some(game), data, false),
-            "Horizon can't use /mnt/nfs/survival: its file system isn't supported. It must be on a local drive."
+            "KNG Client can't use /mnt/nfs/survival: its file system isn't supported. It must be on a local drive."
         );
         assert_eq!(
             unsupported_text(None, data, false),
-            "A folder Horizon uses is on a file system it doesn't support. Keep the launcher's data and game folders on a local drive."
+            "A folder KNG Client uses is on a file system it doesn't support. Keep the launcher's data and game folders on a local drive."
         );
 
         // Without an environment override, point the player to the in-place Settings action.

@@ -41,15 +41,14 @@ impl Launcher {
             Some(a) => (
                 Some(a.uuid.clone()),
                 a.name.clone(),
-                match self.auth_status.get(&a.uuid) {
-                    Some(status)
-                        if cfg!(target_os = "macos")
-                            && status.state == account::session::State::SignInRequired =>
-                    {
-                        (Tone::Off, tr(status.label()))
-                    }
-                    _ => (Tone::Live, tr("Microsoft account · online servers too")),
-                },
+                (
+                    Tone::Live,
+                    tr(if a.is_ely() {
+                        "Ely.by account"
+                    } else {
+                        "Microsoft account · online servers too"
+                    }),
+                ),
             ),
             None => (
                 None,
@@ -193,13 +192,14 @@ impl Launcher {
                     .child(note),
             )
             .children(button)
+            .child(div().mt(px(16.)).child(self.ely_form(cx)))
             .when(configured, |d| {
                 d.child(
                     ui::text(12., FontWeight::NORMAL, 0.45)
                         .mt(px(12.))
                         .line_height(px(18.))
                         .child(tr(
-                            "Microsoft's own page opens in your browser. Horizon never sees your \
+                            "Microsoft's own page opens in your browser. KNG Client never sees your \
                              password.",
                         )),
                 )

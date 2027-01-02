@@ -4,7 +4,7 @@
 //! `SettingRow`s ([`glass_ui::flat_rows`]).
 //!
 //! Not in the mockup, kept in its patterns: the appearance, the Home background, the data and
-//! logs folders and the applications menu (About's rows), the AI clients and the hidden developer options. The mockup's About tiles for Horizon and
+//! logs folders and the applications menu (About's rows), the AI clients and the hidden developer options. The mockup's About tiles for KNG Client and
 //! the launcher open Updates here, beside the switches that decide how updates install. The mockup's Native mods switch is the
 //! native mods' build profile here: they are always on.
 
@@ -112,7 +112,6 @@ fn search(query: &str) -> Vec<(usize, Option<&'static str>)> {
 pub(super) struct Built {
     pub install: Stateful<Div>,
     pub prune: Stateful<Div>,
-    pub show_outdated: Stateful<Div>,
     pub menu_entry: Stateful<Div>,
     pub cli_path: Stateful<Div>,
     pub horizon: String,
@@ -550,7 +549,7 @@ impl Launcher {
             Some(
                 div()
                     .child(tr(
-                        "At start and before you play, content installed from Horizon's registry moves to its newest version for this game. Never inside a modpack. Code mods and updates that would remove blocks or items wait for you.",
+                        "At start and before you play, content installed from KNG Client's registry moves to its newest version for this game. Never inside a modpack. Code mods and updates that would remove blocks or items wait for you.",
                     ))
                     .into_any_element(),
             ),
@@ -566,7 +565,7 @@ impl Launcher {
         )
     }
 
-    /// Updates' two tiles (the mockup's `AboutTile`s): Horizon and its update, the launcher and its
+    /// Updates' two tiles (the mockup's `AboutTile`s): KNG Client and its update, the launcher and its
     /// own.
     fn update_tiles(
         &mut self,
@@ -623,7 +622,7 @@ impl Launcher {
             .gap(px(8.))
             .child(tile(
                 self.horizon_mark(42.),
-                "Horizon".into(),
+                "KNG Client".into(),
                 installed.unwrap_or_else(|| tr("Nightly").to_string()),
                 div()
                     .flex()
@@ -697,9 +696,7 @@ impl Launcher {
         let launcher = section(0)
             .child(self.language_row(cx))
             .child(self.while_playing_row(n, cx));
-        let network = section(5)
-            .child(self.proxy_row(n, cx))
-            .child(self.cert_row(n + 1, cx));
+        let network = section(5).child(self.proxy_row(n, cx));
         let game = section(4)
             .child(self.game_architecture_row(n, cx))
             .child(self.game_args_row(n + 1, cx))
@@ -741,7 +738,7 @@ impl Launcher {
                     0,
                     tr("Applications menu"),
                     note(if self.settings.desktop_entry() {
-                        "Horizon and its icon are in your desktop's menu."
+                        "KNG Client and its icon are in your desktop's menu."
                     } else {
                         "Not in your desktop's menu."
                     }),

@@ -337,11 +337,13 @@ pub struct App {
     summary_cache: Mutex<Option<(Instant, String)>>,
     /// Today, in days since 1970 (a test moves it).
     today: Box<dyn Fn() -> u32 + Send + Sync>,
-    /// Key for hashing report senders' addresses, drawn at start and never stored.
-    report_key: RandomState,
-    /// Hourly report limits per hashed address.
-    report_buckets: Mutex<Bucketed<u64>>,
-    /// Reports queued today per hashed address.
+    /// The key the hub's buckets hash addresses with, drawn at start and never stored.
+    hub_key: RandomState,
+    /// The hub's votes and vote counts, per hashed address.
+    hub_buckets: Mutex<hub::HashedBuckets>,
+    /// The hub's bug reports, per hashed address.
+    hub_post_buckets: Mutex<hub::HashedBuckets>,
+    /// Reports queued today, per kind and hashed address (its own day, rolled).
     reports_sent: Mutex<intake::ReportsSent>,
     /// Opens game reports as GitHub issues. None without a token.
     filer: Option<Arc<Filer>>,

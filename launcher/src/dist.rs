@@ -1,4 +1,4 @@
-//! How the launcher reaches Horizon's signed lists and the files they pin (docs/security.md,
+//! How the launcher reaches KNG Client's signed lists and the files they pin (docs/security.md,
 //! "Signed lists"): its record folder, the bases lists are asked from, bounded https fetches, and
 //! downloads that try each base until the pinned bytes arrive.
 use crate::backend;
@@ -259,7 +259,7 @@ fn reset_in(dir: &Path, anchor: &Anchor) -> Result<(), String> {
     for name in gone {
         match std::fs::remove_file(state.join(name)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(format!("{}: {e}", state.join(name).display()))
+                return Err(format!("{}: {e}", state.join(name).display()));
             }
             _ => {}
         }
@@ -292,7 +292,7 @@ pub fn stale_notice(issued_at: Option<&str>, now: u64) -> Option<String> {
     let days = age / 86_400;
     (age > STALE_DAYS * 86_400).then(|| {
         crate::i18n::trf(
-            "Horizon's update list is {days} days old.",
+            "KNG Client's update list is {days} days old.",
             &[("days", &days.to_string())],
         )
     })
@@ -369,14 +369,7 @@ pub fn small_set_from<T>(
 ) -> Result<Option<T>, String> {
     let read = |base: &String, name: &str| -> Result<Option<Vec<u8>>, String> {
         let url = dist::fill(base, tag, name);
-        let Some(response) = open(&url)? else {
-            return Ok(None);
-        };
-        let mut body = Vec::new();
-        AtMost::new(response.into_reader(), limit, &url)
-            .read_to_end(&mut body)
-            .map_err(|e| format!("Download interrupted: {e}"))?;
-        Ok(Some(body))
+        crate::network::small(&agent(&url, !cfg!(test)), &url, limit)
     };
     let mut failed = None;
     for base in bases {
@@ -408,7 +401,7 @@ pub fn download(
     match fetch(bases, tag, pin, to, progress, stop)? {
         Got::Saved => Ok(()),
         Got::Nowhere => Err(format!(
-            "{tag}/{} is on none of Horizon's download hosts.",
+            "{tag}/{} is on none of KNG Client's download hosts.",
             pin.0
         )),
     }
@@ -434,15 +427,32 @@ pub fn fetch(
     let mut failed = None;
     for base in bases {
         let url = dist::fill(base, tag, name);
-        let saved = open(&url).map_err(String::from).and_then(|r| {
+        if let Some(size) = size {
+            match crate::network::download(
+                &agent(&url, !cfg!(test)),
+                &url,
+                (size, sha256),
+                to,
+                progress,
+                stop,
+            ) {
+                Ok(Some(())) => return Ok(Got::Saved),
+                Ok(None) => {}
+                Err(e) => {
+                    stop()?;
+                    failed = Some(e);
+                }
+            }
+            continue;
+        }
+        let saved = open(&url).and_then(|r| {
             let Some(r) = r else {
                 return Ok(false);
             };
-            let shown = size.or_else(|| r.header("Content-Length")?.parse().ok());
-            let reader = match size {
-                Some(size) => AtMost::exactly(r.into_reader(), size, &url),
-                None => AtMost::new(r.into_reader(), MAX_BY_NAME, &url),
-            };
+            let shown = r
+                .header("Content-Length")
+                .and_then(|value| value.parse().ok());
+            let reader = AtMost::new(r.into_reader(), MAX_BY_NAME, &url);
             backend::save_checked_until(
                 reader,
                 shown.unwrap_or(0),

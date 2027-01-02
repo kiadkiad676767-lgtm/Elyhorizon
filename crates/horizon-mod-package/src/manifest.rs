@@ -180,7 +180,7 @@ pub struct DependencyDetails {
     /// Additional Cargo features requested from a native library dependency.
     #[serde(default)]
     pub features: Vec<String>,
-    /// Cargo enables the library's default features unless explicitly disabled.
+    /// Cargo enables default features unless explicitly disabled.
     #[serde(default, rename = "default-features")]
     pub default_features: Option<bool>,
     /// The installation on which this dependency declaration applies.
@@ -195,6 +195,25 @@ pub struct DependencyDetails {
     /// Dispatch ordering only; `none` does not remove a code link requirement.
     #[serde(default)]
     pub order: mod_vocab::DependencyOrder,
+}
+
+impl Dependency {
+    /// The dependency's typed declaration, with bare-version defaults filled in.
+    pub fn details(&self) -> DependencyDetails {
+        match self {
+            Self::Version(version) => DependencyDetails {
+                version: version.clone(),
+                optional: false,
+                features: Vec::new(),
+                default_features: None,
+                side: Side::Both,
+                reason: None,
+                url: None,
+                order: mod_vocab::DependencyOrder::After,
+            },
+            Self::Detailed(details) => details.clone(),
+        }
+    }
 }
 
 /// An `[incompatible]` or `[discouraged]` entry: the versions of the other mod it matches

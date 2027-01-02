@@ -61,7 +61,7 @@ pub(super) enum HomeMenu {
 }
 
 impl Launcher {
-    /// The head: what Home shows above its tabs. `tag`: the Horizon version it plays (empty for a
+    /// The head: what Home shows above its tabs. `tag`: the KNG Client version it plays (empty for a
     /// Java instance); `prepared`: whether that version's files are ready.
     pub(super) fn glass_home_head(
         &mut self,
@@ -161,7 +161,7 @@ impl Launcher {
             )
     }
 
-    /// The edition switch over the rail, in the top bar where Horizon's mark was: Horizon's mark
+    /// The edition switch over the rail, in the top bar where KNG Client's mark was: KNG Client's mark
     /// and the grass block on a segmented control whose lit pill slides to the selected
     /// instance's edition. An instance's edition is chosen when it is made, so the other side
     /// goes to an instance of that edition ([`Self::switch_edition`]).
@@ -189,7 +189,7 @@ impl Launcher {
             .bg(white(0.04))
             .child(ui::pill_origin(&origin));
         for (i, (label, mark)) in [
-            ("Horizon: your Horizon instances", horizon),
+            ("Horizon: your KNG Client instances", horizon),
             ("Java Edition: your Java instances", grass),
         ]
         .into_iter()
@@ -632,7 +632,7 @@ impl Launcher {
                     } else if stop_pre_launch {
                         this.stop_pre_launch();
                     } else {
-                        this.stop_selected();
+                        this.stop_client();
                     }
                     cx.notify();
                 }))
@@ -687,6 +687,15 @@ impl Launcher {
                 .bg(accent.opacity(0.35))
                 .child(ui::filled(radius::LARGE, progress.unwrap_or(0.), accent))
                 .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .h_full()
+                        .w(gpui::relative(progress.unwrap_or(0.).clamp(0., 1.)))
+                        .bg(accent),
+                )
+                .child(
                     ui::tabular(div())
                         .relative()
                         .flex()
@@ -701,17 +710,20 @@ impl Launcher {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(play_busy_caption(&label, progress)),
                 ),
-            None if is_selected_running => base.bg(white(0.14)).child(keyboard_home_inside(
-                body(tr("Stop").into(), "stop")
-                    .id("play")
-                    .rounded(px(radius::LARGE))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.stop_selected();
-                        cx.notify();
-                    })),
-                glyph,
-            )),
+            None if is_selected_running => base
+                .bg(white(0.14))
+                .border_color(white(ui::edge::HOVER))
+                .child(keyboard_home_inside(
+                    body(tr("Stop").into(), "stop")
+                        .id("play")
+                        .rounded(px(radius::LARGE))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.stop_client();
+                            cx.notify();
+                        })),
+                    glyph,
+                )),
             None if other_game.is_some() => {
                 let (phase, label, _) = other_game.unwrap();
                 let dot_tone = match phase {
@@ -879,23 +891,7 @@ impl Launcher {
         // which presses nothing, doesn't.
         let more = keyboard(more, &t);
         let mut wrap = div().relative().child(group.child(more));
-        // Don't attach the preparation's Stop to an unrelated download's
-        // progress, or replace a build's own Stop.
-        if prepare_stop == Some(PrepareStop::Separate) {
-            let cancel = hero_button("cancel-prepare", "stop", tr("Cancel preparation").into())
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.cancel_preparation();
-                    cx.notify();
-                }));
-            wrap = wrap
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(keyboard(cancel, &t));
-        }
-        // The menu eases in as it opens and back out as it closes ([`motion::toward`]).
-        let menu_in = motion::toward("play-menu", open, motion::POP);
-        if open || menu_in > 0. {
+        if open {
             let locked = any_game_active || !busy_none || self.pending_build_import.is_some();
             let mut items: Vec<(&'static str, SharedString, String, bool, PlayItem)> = Vec::new();
             if !tag.is_empty() {
@@ -1193,7 +1189,7 @@ impl Launcher {
     }
 
     /// The folder button and its ⋯ (`FolderGroup`), which shows under the pointer or while its
-    /// menu is open: the instance's folder, its screenshots, and (Horizon) the Minecraft folder.
+    /// menu is open: the instance's folder, its screenshots, and (KNG Client) the Minecraft folder.
     fn folder_group(&self, horizon: bool, cx: &mut Context<Self>) -> Option<Div> {
         let t = self.theme;
         let instance = self.selected_instance()?;

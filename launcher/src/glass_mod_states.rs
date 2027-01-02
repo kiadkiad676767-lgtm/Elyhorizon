@@ -99,7 +99,7 @@ fn error(key: &str) -> Option<String> {
     let build = BUILD.to_owned();
     let sdk = |refusal: Sdk| refusal.to_string();
     Some(match key {
-        "no-horizon" => tr("Install Horizon first.").to_string(),
+        "no-horizon" => tr("Install KNG Client first.").to_string(),
         "no-sdk" => sdk(Sdk::NoSdk { build }),
         "offline-size" => sdk(Sdk::Offline {
             build,
@@ -474,16 +474,12 @@ impl Launcher {
                 let _ = self.tx.send(Msg::NativeRegistryConsent(inventory, reply));
             }
             ("trust", "generic") => {
-                self.pending_consent = Some(PendingConsent::build(Vec::new(), self.mods.home()));
+                self.pending_consent = Some(PendingConsent::Build(Vec::new(), self.mods.home()));
             }
             ("trust", _) => {
                 // Every switched-on native mod, as the real request names them.
-                self.pending_consent = Some(PendingConsent::build(
-                    vec![
-                        native_consent::NamedMod::new("fast-ore", "fast-ore"),
-                        native_consent::NamedMod::new("greeter", "greeter"),
-                        native_consent::NamedMod::new("hitbox-plus", "hitbox-plus"),
-                    ],
+                self.pending_consent = Some(PendingConsent::Build(
+                    vec!["fast-ore".into(), "greeter".into(), "hitbox-plus".into()],
                     self.mods.home(),
                 ));
             }

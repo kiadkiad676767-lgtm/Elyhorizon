@@ -39,14 +39,14 @@ impl Launcher {
             if tag.is_empty() {
                 "Minecraft"
             } else {
-                "Horizon"
+                "KNG Client"
             },
             |i| i.name.as_str(),
         );
         let mut what = vec![format!("Minecraft: Java Edition {game}")];
         if !tag.is_empty() {
             what.push(format!(
-                "Horizon {}",
+                "KNG Client {}",
                 horizon_launcher::nightly::label(tag)
                     .or_else(|| horizon_launcher::build_import::label(tag))
                     .unwrap_or_else(|| tag.trim_start_matches('v').to_string())
@@ -142,7 +142,16 @@ impl Launcher {
                 }
                 shell::text(night::UI, c(n.ink_soft)).child(line)
             }));
-        if let Some(release) = self.home_update(tag) {
+        // A Java instance (no KNG Client tag) isn't offered KNG Client's updates; a Stable one is offered
+        // its channel's build, as in the glass look.
+        let stable = self
+            .selected_instance()
+            .is_some_and(|i| i.channel == horizon_launcher::instances::Channel::Stable);
+        let offer = match stable {
+            true => self.stable_update(tag),
+            false => self.updates.horizon.clone().filter(|_| !tag.is_empty()),
+        };
+        if let Some(release) = offer.clone() {
             let installing = self.installing.as_ref().filter(|(t, _)| *t == release.tag);
             let line = shell::text(night::CAPTION, c(n.muted))
                 .flex()
@@ -162,7 +171,10 @@ impl Launcher {
                             .child(progress_bar(Some(self.bar), &t)),
                     )
                     .child(crate::glass_ui::tabular(div()).child(format!("{:.0}%", p * 100.))),
-                None if self.update_waits() => line.child(tr("Waiting for another download")),
+                // A Stable update never replaces another download: it waits, and says so.
+                None if stable && self.stable_update_waits() => {
+                    line.child(tr("Waiting for another download"))
+                }
                 None => line.child(
                     div()
                         .id("install-update")
@@ -219,7 +231,7 @@ impl Launcher {
         hero
     }
 
-    /// Play, then what else the instance offers: its version (Horizon), its mods, its folder.
+    /// Play, then what else the instance offers: its version (KNG Client), its mods, its folder.
     /// `ready`: prepared, or a Java instance (its game comes with Play).
     pub(super) fn home_actions(&self, ready: bool, java: bool, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
@@ -274,7 +286,6 @@ impl Launcher {
                     action("play", Action::Main, &t)
                         .min_w(px(260.))
                         .cursor_default()
-                        .a11y_name(busy.clone())
                         .child(crate::glass_ui::tabular(label(busy))),
                 )
                 .children(self.prepare_job.as_ref().map(|_| {
@@ -363,7 +374,7 @@ impl Launcher {
                         }))
                 }),
             )
-            // Horizon's versions don't apply to a Java instance.
+            // KNG Client's versions don't apply to a Java instance.
             .children((!java).then(|| self.picker(cx)))
             .child(
                 action("home-mods", Action::Quiet, &t)
@@ -385,7 +396,7 @@ impl Launcher {
             }))
     }
 
-    /// The card beside the hero, for a Horizon version: a line from a release's notes, and
+    /// The card beside the hero, for a KNG Client version: a line from a release's notes, and
     /// joining a friend with their invite code.
     pub(super) fn home_card(&self, tag: &str, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
@@ -633,11 +644,9 @@ impl Launcher {
 /// continuously for before/after motion captures.
 pub(super) fn getting_ready_preview() -> bool {
     static PREVIEW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *PREVIEW.get_or_init(|| {
-        let page = std::env::var("HORIZON_LAUNCHER_PAGE");
-        page.as_deref() == Ok("getting-ready")
-            || (cfg!(debug_assertions) && page.as_deref() == Ok("mod-step-prepare"))
-    }) || getting_ready_live()
+    *PREVIEW
+        .get_or_init(|| std::env::var("HORIZON_LAUNCHER_PAGE").as_deref() == Ok("getting-ready"))
+        || getting_ready_live()
 }
 
 /// `HORIZON_LAUNCHER_PAGE=getting-ready-live` (debug builds only) animates the preview progress.
@@ -647,52 +656,6 @@ pub(super) fn getting_ready_live() -> bool {
         && *LIVE.get_or_init(|| {
             std::env::var("HORIZON_LAUNCHER_PAGE").as_deref() == Ok("getting-ready-live")
         })
-}
-
-/// One sample for both the label and the bar on Home and the native build card.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct Preparation {
-    pub step: backend::PrepareStep,
-    pub download: Option<(usize, usize)>,
-}
-
-impl Preparation {
-    pub fn current() -> Self {
-        Self {
-            step: backend::prepare_step(),
-            download: download_progress(),
-        }
-    }
-
-    pub fn label(self, version: &str, last: Option<&String>) -> String {
-        // The app's setup says what it downloads, and how much of everything is done.
-        if cfg!(target_os = "android") {
-            return last.cloned().unwrap_or_default();
-        }
-        match (self.download, self.step) {
-            (Some((done, total)), backend::PrepareStep::Files) => trf(
-                "Downloading Minecraft {version} from Mojang · {done} of {total} files",
-                &[
-                    ("version", version),
-                    ("done", &thousands(done as u64)),
-                    ("total", &thousands(total as u64)),
-                ],
-            ),
-            (Some((done, total)), _) => trf(
-                "Downloading from Mojang · {done} of {total} files",
-                &[
-                    ("done", &thousands(done as u64)),
-                    ("total", &thousands(total as u64)),
-                ],
-            ),
-            (None, _) => last.cloned().unwrap_or_default(),
-        }
-    }
-
-    pub fn fraction(self) -> Option<f32> {
-        self.download
-            .map(|(done, total)| done as f32 / total as f32)
-    }
 }
 
 /// The download under way, files done of how many.

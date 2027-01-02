@@ -1,5 +1,5 @@
 //! Who plays: the top bar's quick switch (a menu under the account chip) between the signed-in
-//! Microsoft accounts.
+//! Microsoft and Ely.by accounts.
 use super::*;
 
 /// One row in the top-bar account chip menu.
@@ -28,7 +28,7 @@ pub(super) fn account_menu_rows(
                 subtitle: if needs_sign_in {
                     tr("Sign in again")
                 } else {
-                    tr("Microsoft")
+                    tr(a.provider_label())
                 },
                 needs_sign_in,
             }
@@ -48,7 +48,7 @@ impl Launcher {
     /// The chip's two lines: the name that plays, and how.
     pub(super) fn who_plays(&self) -> (String, &'static str) {
         match self.accounts.selected() {
-            Some(a) => (a.name.clone(), tr("Microsoft account")),
+            Some(a) => (a.name.clone(), tr(a.provider_label())),
             None => (String::new(), tr("Sign in with Microsoft")),
         }
     }
@@ -61,12 +61,8 @@ impl Launcher {
         let done = accounts.play_as(uuid).and_then(|()| accounts.save());
         match done {
             Ok(()) => {
-                self.replace_accounts(accounts);
-                // The shared Show my cosmetics switch is the new player's from here on, so
-                // pressing Play cannot send the last player's wish for them.
-                if was.as_deref() != Some(uuid) {
-                    self.mine_follows_selection(was.as_deref(), uuid);
-                }
+                self.owner = Some(accounts.can_play(account::store()));
+                self.accounts = accounts;
             }
             Err(e) => self.sign_in_state = Some(SignInState::Done(Err(e))),
         }
@@ -215,7 +211,7 @@ mod tests {
         assert_eq!(rows.len(), 3);
 
         assert!(!rows[0].needs_sign_in);
-        assert_eq!(rows[0].subtitle, tr("Microsoft"));
+        assert_eq!(rows[0].subtitle, tr("Microsoft account"));
         assert_eq!(
             account_menu_subtitle_color(rows[0].needs_sign_in, &t),
             t.muted
@@ -229,7 +225,7 @@ mod tests {
         );
 
         assert!(!rows[2].needs_sign_in);
-        assert_eq!(rows[2].subtitle, tr("Microsoft"));
+        assert_eq!(rows[2].subtitle, tr("Microsoft account"));
         assert_eq!(
             account_menu_subtitle_color(rows[2].needs_sign_in, &t),
             t.muted

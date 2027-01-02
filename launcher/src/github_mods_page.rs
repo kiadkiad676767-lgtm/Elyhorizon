@@ -38,7 +38,7 @@ pub(super) struct Github {
     message: Option<Result<String, String>>,
     /// The mods installed from GitHub in `home`, and what the last update check found for each.
     home: Option<PathBuf>,
-    newer: std::collections::HashMap<String, Arc<Resolved>>,
+    newer: std::collections::HashMap<String, Resolved>,
     pub(super) confirm_remove: Option<String>,
     tx: Sender<Event>,
     rx: Receiver<Event>,
@@ -433,7 +433,7 @@ impl Launcher {
             .p(px(16.))
             .text_size(px(theme::UI.px))
             .text_color(t.ink)
-            .child(caps(tr("Not reviewed by the Horizon registry")).text_color(t.danger))
+            .child(caps(tr("Not reviewed by the KNG Client registry")).text_color(t.danger))
             .child(what)
             .child(
                 tr("Native mods run with full access to this computer. Read the source before you install it."),

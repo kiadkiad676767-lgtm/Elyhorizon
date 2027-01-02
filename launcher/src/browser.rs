@@ -1,11 +1,12 @@
-//! The mod browser's sources: search Modrinth and Horizon's registry for what
-//! Horizon loads, say how well each result runs, and download a file only after its checksum
+//! The mod browser's sources: search Modrinth (CurseForge support is coming soon) for what
+//! KNG Client loads, say how well each result runs, and download a file only after its checksum
 //! matches (docs/mod-browser.md).
 //!
-//! Offered: Java mods (Fabric, NeoForge, Forge), whose content Horizon ports and whose jar is
+//! Offered: Java mods (Fabric, NeoForge, Forge), whose content KNG Client ports and whose jar is
 //! checked before install ([`java`]), modpacks (imported and ported), resource packs
 //! (`resourcepacks/`) and data packs (into a world, [`installed::install_datapack`]). Java code
-//! itself doesn't run in Horizon (docs/modding/src/how-to/content-mods.md).
+//! itself doesn't run in KNG Client (docs/modding/src/how-to/content-mods.md).
+pub mod curseforge;
 pub mod details;
 pub mod download;
 pub mod horizon;
@@ -20,11 +21,11 @@ pub use horizon_platform::mod_package::install_lock::{lock_home, try_lock_home, 
 
 use serde::{Deserialize, Serialize};
 
-/// The Minecraft version Horizon plays: the pinned version, so a port's regenerated
+/// The Minecraft version KNG Client plays: the pinned version, so a port's regenerated
 /// `crates/horizon-core/src/version.rs` moves it with everything else (docs/version-ports.md).
 pub const GAME: &str = horizon_platform::version::VERSION_ID;
 
-/// What a project is, as far as Horizon is concerned.
+/// What a project is, as far as KNG Client is concerned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
@@ -32,7 +33,7 @@ pub enum Kind {
     Modpack,
     /// A Java mod: its content is ported ([`java`]).
     Mod,
-    /// A native Horizon shader pack (`.hshader`) or an Iris/OptiFine shader pack.
+    /// A native KNG Client shader pack (`.hshader`) or an Iris/OptiFine shader pack.
     Shader,
     /// A data pack: it goes into one world's `datapacks/` (`crate::datapacks`).
     DataPack,
@@ -74,7 +75,7 @@ impl Kind {
 pub enum SourceId {
     Modrinth,
     CurseForge,
-    /// Horizon's own registry of reviewed mods, modpacks and resource packs ([`horizon`]).
+    /// KNG Client's own registry of reviewed mods, modpacks and resource packs ([`horizon`]).
     Horizon,
 }
 
@@ -83,7 +84,7 @@ impl SourceId {
         match self {
             SourceId::Modrinth => "Modrinth",
             SourceId::CurseForge => "CurseForge",
-            SourceId::Horizon => "Horizon",
+            SourceId::Horizon => "KNG Client",
         }
     }
 
@@ -98,7 +99,7 @@ impl SourceId {
     }
 
     /// The source a list names after the author ("from {source}") for project `id`: Modrinth and
-    /// CurseForge always, Horizon's registry only for Horizon's own projects
+    /// CurseForge always, KNG Client's registry only for KNG Client's own projects
     /// ([`horizon::official`]), so a contributor's project reads "by <author>" alone.
     pub fn shown_for(self, id: &str) -> Option<&'static str> {
         match self {
@@ -111,7 +112,7 @@ impl SourceId {
 /// How well a project runs in Horizon.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Support {
-    /// Made for the version Horizon plays, and Horizon reads everything it uses.
+    /// Made for the version KNG Client plays, and KNG Client reads everything it uses.
     Works,
     /// It loads, with the limit said.
     Partial(String),
@@ -204,7 +205,7 @@ pub struct FileRef {
     pub name: String,
     pub size: u64,
     pub sha512: Option<String>,
-    /// What Horizon's registry lists.
+    /// What KNG Client's registry lists.
     pub sha256: Option<String>,
     pub sha1: Option<String>,
     pub primary: bool,
@@ -355,15 +356,15 @@ pub trait Source: Send + Sync {
 }
 
 /// What the launcher says wherever CurseForge would be.
-pub const CURSEFORGE_UNAVAILABLE: &str =
-    "CurseForge search and downloads are unavailable in the mod browser.";
-/// What another source answers for shader packs: Horizon's own are on its registry only.
+pub const CURSEFORGE_SOON: &str = "CurseForge support is coming soon.";
+/// What another source answers for shader packs: KNG Client's own are on its registry only.
 pub const SHADERS_ON_HORIZON: &str =
-    "Horizon's shader packs are on Horizon's registry: pick Horizon.";
+    "KNG Client's shader packs are on KNG Client's registry: pick Horizon.";
 const SHADER_LOADERS: [&str; 2] = ["iris", "optifine"];
 
-/// The sources this launcher uses: Modrinth and Horizon's registry. CurseForge is retained
-/// as a recognized source ID, but is not available for search or install.
+/// The sources this launcher uses: Modrinth and KNG Client's registry. CurseForge support is coming
+/// soon: its API needs a paid key, so no search or install goes to it; `curseforge` is kept for
+/// then.
 pub fn sources() -> Vec<Box<dyn Source>> {
     vec![Box::new(modrinth::Modrinth), Box::new(horizon::Registry)]
 }
@@ -382,21 +383,11 @@ pub fn support(kind: Kind, game_versions: &[String], loaders: &[String]) -> Supp
     use crate::i18n::{tr, trf};
 
     if loaders.iter().any(|l| l == horizon::LOADER) {
-        if !game_versions.iter().any(|v| v == GAME)
-            && game_versions
-                .iter()
-                .any(|v| previous_registry_game(kind, v))
-        {
-            return match kind {
-                Kind::ResourcePack => Support::Partial(tr("Made for an older Minecraft version. Some resources may look wrong.").into()),
-                Kind::DataPack => Support::Partial(tr("Made for an older Minecraft version. Confirm the compatibility warning before enabling it.").into()),
-                _ => Support::Works,
-            };
-        }
+        // Made for KNG Client and reviewed: it runs when it is for the version KNG Client plays.
         return match newest_release(game_versions)
             .filter(|_| !game_versions.iter().any(|v| v == GAME))
         {
-            Some(other) => Support::No(trf("Made for Horizon on {other}.", &[("other", other)])),
+            Some(other) => Support::No(format!("Made for KNG Client on {other}.")),
             None => Support::Works,
         };
     }
@@ -423,10 +414,10 @@ pub fn support(kind: Kind, game_versions: &[String], loaders: &[String]) -> Supp
             }
         }
         Kind::Modpack => {
-            Support::Partial(tr("Horizon runs the mods it can port, from your own downloads.").into())
+            Support::Partial("KNG Client runs the mods it can port, from your own downloads.".into())
         }
         Kind::Shader => Support::Partial(
-            tr("Horizon's shader loader can open Iris and OptiFine packs. Some effects may differ.").into(),
+            crate::i18n::tr("KNG Client's shader loader can open Iris and OptiFine packs. Some effects may differ.").into(),
         ),
         Kind::DataPack => {
             if game_versions.iter().any(|v| v == GAME) {
@@ -442,10 +433,9 @@ pub fn support(kind: Kind, game_versions: &[String], loaders: &[String]) -> Supp
             if !loaders.iter().any(|l| java::LOADERS.contains(&l.as_str())) {
                 Support::No(tr("Not a Fabric, NeoForge or Forge mod.").into())
             } else if !game_versions.iter().any(|v| portable_version(v)) {
-                let newest = newest_release(game_versions).unwrap_or_else(|| tr("an unknown version"));
-                Support::No(trf(
-                    "Made for {newest}: Horizon ports mods made for 1.21 and later.",
-                    &[("newest", newest)],
+                let newest = newest_release(game_versions).unwrap_or("an unknown version");
+                Support::No(format!(
+                    "Made for {newest}: KNG Client ports mods made for 1.21 and later."
                 ))
             } else {
                 Support::Partial(
@@ -456,11 +446,11 @@ pub fn support(kind: Kind, game_versions: &[String], loaders: &[String]) -> Supp
     }
 }
 
-/// What a data pack does in Horizon today, said before install; the install says it for the
+/// What a data pack does in KNG Client today, said before install; the install says it for the
 /// pack's own files (`crate::datapacks::coverage`).
 pub fn datapack_support() -> &'static str {
     crate::i18n::tr(
-        "Horizon runs a data pack's functions, function tags, predicates, item modifiers, recipes, loot tables, advancements, villager trades, damage types, most tags and most worldgen (biomes, features, structures, dimensions). Other files, such as world presets, are not read yet.",
+        "KNG Client runs a data pack's functions, function tags, predicates, item modifiers, recipes, loot tables, advancements, villager trades, damage types, most tags and most worldgen (biomes, features, structures, dimensions). Other files, such as world presets, are not read yet.",
     )
 }
 

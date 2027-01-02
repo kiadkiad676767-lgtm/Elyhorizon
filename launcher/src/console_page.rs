@@ -33,8 +33,6 @@ pub(super) struct Console {
     confirm_share: bool,
     sharing: bool,
     shared: Option<Result<Shared, String>>,
-    /// Why the last delete failed, while `shared` keeps the handle to retry it.
-    unshare_error: Option<String>,
     /// When Copy was last pressed and the log view it copied; while fresh and matching, the button
     /// shows "Copied" in place instead of a separate toast.
     copied: Option<(std::time::Instant, CopyStamp)>,
@@ -66,78 +64,12 @@ impl Default for Console {
             confirm_share: false,
             sharing: false,
             shared: None,
-            unshare_error: None,
             copied: None,
         }
     }
 }
 
 impl Console {
-    fn select(&mut self, source: Source) {
-        if self.source != source {
-            self.source = source;
-            self.confirm_share = false;
-            self.level = Level::All;
-            self.file = None;
-            self.copied = None;
-            self.jump_to_newest();
-        }
-    }
-
-    fn watch(&mut self, path: &std::path::Path) {
-        if self.file.as_ref().is_none_or(|f| f.path != path) {
-            self.file = Some(FileLog {
-                path: path.to_owned(),
-                stamp: None,
-                tail: Tail::Loading,
-            });
-            self.checked = None;
-            self.copied = None;
-        }
-    }
-
-    /// Ignore reads that finished after changing tabs or instances. A replacement of the
-    /// same length must still invalidate Follow and the Copy confirmation.
-    fn loaded(&mut self, path: &std::path::Path, loaded: Option<(Option<Stamp>, Tail)>) -> bool {
-        self.reading = false;
-        let Some(file) = self.file.as_mut().filter(|file| file.path == path) else {
-            return false;
-        };
-        let Some((stamp, tail)) = loaded else {
-            return false;
-        };
-        if file.stamp == stamp && file.tail == tail {
-            return false;
-        }
-        file.stamp = stamp;
-        file.tail = tail;
-        self.file_revision += 1;
-        true
-    }
-
-    fn follow_lines(&mut self, stamp: &CopyStamp) {
-        if self.follow
-            && (self.seen.0 != stamp.revision
-                || self.seen.1 != stamp.count
-                || self.seen.2 != stamp.search)
-        {
-            self.scroll.handle.scroll_to_bottom();
-        }
-        self.seen.0 = stamp.revision;
-        self.seen.1 = stamp.count;
-        self.seen.2.clone_from(&stamp.search);
-    }
-
-    fn log_box(&self) -> Stateful<Div> {
-        div()
-            .id("console-lines")
-            .track_scroll(&self.scroll.handle)
-            .overflow_y_scroll()
-            .take_wheel(&self.scroll)
-            .font_family(theme::MONO)
-            .text_size(px(12.))
-    }
-
     fn mark_copied(&mut self, stamp: CopyStamp, now: std::time::Instant) {
         self.copied = Some((now, stamp));
     }
@@ -292,167 +224,12 @@ struct View {
 }
 
 impl Launcher {
-    /// Called by the window's timer only while Console is open. Do not rely on unrelated
-    /// repaints: a CLI install can be writing to the log while the window is otherwise idle.
-    pub(super) fn refresh_console(&mut self, cx: &mut Context<Self>) {
-        let console = &mut self.console;
-        let Some(file) = &console.file else {
-            return;
-        };
-        if console.reading
-            || console
-                .checked
-                .is_some_and(|at| at.elapsed() < Duration::from_secs(1))
-        {
-            return;
-        }
-        console.reading = true;
-        console.checked = Some(Instant::now());
-        let known = file.stamp;
-        let path = file.path.clone();
-        let task = cx.background_executor().spawn(async move {
-            let loaded = load_tail(&path, known);
-            (path, loaded)
-        });
-        cx.spawn(async move |this, cx| {
-            let (path, loaded) = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.console.loaded(&path, loaded) {
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn console_view(&mut self, cx: &mut Context<Self>) -> View {
-        let launcher = self.console.source == Source::Launcher;
-        let latest = if launcher {
-            horizon_launcher::launcher_log::path()
-        } else {
-            self.client_home
-                .clone()
-                .or_else(|| self.selected_instance().map(|i| i.home.clone()))
-                .unwrap_or_else(backend::game_home)
-                .join("logs/latest.log")
-        };
-        let from_file = launcher || (self.prepare_log.is_empty() && self.client.is_none());
-        if from_file {
-            self.console.watch(&latest);
-            self.refresh_console(cx);
-        } else {
-            self.console.file = None;
-        }
-        self.console.view(
-            latest,
-            &mut self.prepare_log,
-            self.log_revision,
-            self.client.is_some(),
-            self.servers.value(Field::ConsoleSearch).trim(),
-            if self.theme.glass {
-                self.console.level
-            } else {
-                Level::All
-            },
-        )
-    }
-}
-
-impl Console {
-    fn view(
-        &mut self,
-        latest: std::path::PathBuf,
-        live: &mut VecDeque<String>,
-        revision: u64,
-        running: bool,
-        search: &str,
-        level: Level,
-    ) -> View {
-        let launcher = self.source == Source::Launcher;
-        let tail = self.file.as_ref().map(|file| &file.tail);
-        let from_file = tail.is_some();
-        let source: &[String] = match tail {
-            Some(Tail::Lines(lines)) => lines,
-            Some(_) => &[],
-            None => live.make_contiguous(),
-        };
-        let count = source.len();
-        let note = if launcher {
-            format!("{} · {count}", tr("Launcher"))
-        } else if from_file && count == 0 {
-            tr("Game log").to_string()
-        } else if running {
-            trf(
-                "{count} lines, the game is running",
-                &[("count", &count.to_string())],
-            )
-        } else {
-            trf(
-                "{count} lines from the last run",
-                &[("count", &count.to_string())],
-            )
-        };
-        let floor = match level {
-            Level::All => 0,
-            Level::Warnings => 1,
-            Level::Errors => 2,
-        };
-        let lines: Vec<String> = source
-            .iter()
-            .filter(|l| {
-                (floor == 0 || severity(l) >= floor)
-                    && (search.is_empty() || game_log::matches(l, search))
-            })
-            .cloned()
-            .collect();
-        let empty = lines.is_empty().then(|| match tail {
-            _ if count > 0 => tr("No line matches. Clear the search or pick All.").to_string(),
-            Some(Tail::Failed(e)) if launcher => {
-                trf("Could not read the log: {error}", &[("error", e)])
-            }
-            Some(Tail::Failed(e)) => {
-                trf("Could not read the last game log: {error}", &[("error", e)])
-            }
-            Some(Tail::Loading) if launcher => tr("Loading…").to_string(),
-            Some(Tail::Loading) => tr("Reading the last game log…").to_string(),
-            Some(Tail::Absent) if launcher => tr("Empty").to_string(),
-            Some(Tail::Absent) => {
-                tr("No game log yet. It shows here as soon as the game starts.").to_string()
-            }
-            _ => tr("The game's log shows here as soon as it starts.").to_string(),
-        });
-        let retry = matches!(tail, Some(Tail::Failed(_)));
-        let stamp = CopyStamp {
-            revision: if from_file {
-                self.file_revision
-            } else {
-                revision
-            },
-            count,
-            search: search.to_owned(),
-            level,
-        };
-        self.follow_lines(&stamp);
-        View {
-            latest,
-            note,
-            lines,
-            stamp,
-            empty,
-            retry,
-            from_file,
-        }
-    }
-}
-
-impl Launcher {
     /// Shows Home's Console/Log tab at the newest line once after a crash.
     pub(super) fn open_logs_after_crash(&mut self) {
         if self.page != Page::Play {
             self.go(Page::Play);
         }
         self.home_tab = home_tabs::HomeTab::Console;
-        self.console.select(Source::Game);
         self.console.jump_to_newest();
     }
 
@@ -556,32 +333,38 @@ impl Launcher {
         let game = self.console.source == Source::Game;
         let header = crate::glass_ui::tabular(text(theme::CAPTION))
             .text_color(t.muted)
-            .child(note);
-        let mut section =
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(4.))
-                        .children(SOURCES.map(|(source, label)| {
-                            shell::tab(
-                                format!("console-source-{label}"),
-                                tr(label),
-                                self.console.source == source,
-                                &t,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _: &ClickEvent, _, cx| {
-                                    this.console.select(source);
-                                    cx.notify();
-                                },
-                            ))
-                        })),
-                );
-        let copy_confirmed = self.console.is_copied(&copy_stamp, Instant::now());
+            .child(match self.client {
+                Some(_) => trf(
+                    "{count} lines, the game is running",
+                    &[("count", &count.to_string())],
+                ),
+                None => trf(
+                    "{count} lines from the last run",
+                    &[("count", &count.to_string())],
+                ),
+            });
+        let mut section = div().flex().flex_col().gap(px(10.));
+        let search = self.servers.value(Field::ConsoleSearch).trim().to_string();
+        let lines: Vec<String> = self
+            .prepare_log
+            .iter()
+            .filter(|l| game_log::matches(l, &search))
+            .cloned()
+            .collect();
+        let copy_stamp = CopyStamp {
+            revision: self.log_revision,
+            count,
+            search: search.clone(),
+            level: Level::All,
+        };
+        let copy_confirmed = self
+            .console
+            .is_copied(&copy_stamp, std::time::Instant::now());
+        let now = (self.log_revision, count, search);
+        if self.console.follow && now != self.console.seen {
+            self.console.scroll.handle.scroll_to_bottom();
+        }
+        self.console.seen = now;
         let follow = div()
             .id("console-follow")
             .flex()
@@ -619,10 +402,7 @@ impl Launcher {
                     copy_to_clipboard_quietly(cx, ClipboardItem::new_string(copied.clone()));
                     this.console
                         .mark_copied(copy_stamp.clone(), std::time::Instant::now());
-                    if game {
-                        this.console.shared = None;
-                        this.console.unshare_error = None;
-                    }
+                    this.console.shared = None;
                     cx.notify();
                 })),
             )
@@ -782,9 +562,111 @@ impl Launcher {
                     this.console.select(source);
                     cx.notify();
                 });
-            },
-        );
-        let copy_confirmed = self.console.is_copied(&copy_stamp, Instant::now());
+                self.console.checked = None;
+            }
+            let due = self
+                .console
+                .checked
+                .is_none_or(|c| c.elapsed() > std::time::Duration::from_secs(2));
+            if due && !self.console.reading {
+                self.console.reading = true;
+                self.console.checked = Some(std::time::Instant::now());
+                let known = self.console.file.as_ref().and_then(|f| f.stamp);
+                let path = latest.clone();
+                let task = cx.background_executor().spawn({
+                    let path = path.clone();
+                    async move { load_tail(&path, known) }
+                });
+                cx.spawn(async move |this, cx| {
+                    let loaded = task.await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.console.reading = false;
+                        match (this.console.file.as_mut(), loaded) {
+                            (Some(file), Some((stamp, tail))) if file.path == path => {
+                                file.stamp = stamp;
+                                file.tail = tail;
+                            }
+                            (Some(file), None) if file.path == path => return,
+                            _ => {}
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        }
+        let tail = match (&self.console.file, from_file) {
+            (Some(f), true) => Some(&f.tail),
+            _ => None,
+        };
+        let loading = tail == Some(&Tail::Loading);
+        let absent = tail == Some(&Tail::Absent);
+        let failure = match tail {
+            Some(Tail::Failed(e)) => Some(e.clone()),
+            _ => None,
+        };
+        let file_revision = match (&self.console.file, from_file) {
+            (
+                Some(FileLog {
+                    stamp: Some((len, _)),
+                    ..
+                }),
+                true,
+            ) => *len,
+            _ => 0,
+        };
+        let source: &[String] = match tail {
+            Some(Tail::Lines(lines)) => lines,
+            Some(_) => &[],
+            None => self.prepare_log.make_contiguous(),
+        };
+        let count = source.len();
+        let note = match self.client {
+            _ if from_file && count == 0 => tr("Game log").to_string(),
+            _ if from_file => trf(
+                "{count} lines from the last run",
+                &[("count", &count.to_string())],
+            )
+            .to_string(),
+            Some(_) => trf(
+                "{count} lines, the game is running",
+                &[("count", &count.to_string())],
+            ),
+            None => trf(
+                "{count} lines from the last run",
+                &[("count", &count.to_string())],
+            ),
+        };
+        let search = self.servers.value(Field::ConsoleSearch).trim().to_string();
+        let level = self.console.level;
+        let floor = match level {
+            Level::All => 0,
+            Level::Warnings => 1,
+            Level::Errors => 2,
+        };
+        let lines: Vec<String> = source
+            .iter()
+            .filter(|l| severity(l) >= floor && game_log::matches(l, &search))
+            .cloned()
+            .collect();
+        let revision = match from_file {
+            true => file_revision,
+            false => self.log_revision,
+        };
+        let copy_stamp = CopyStamp {
+            revision,
+            count,
+            search: search.clone(),
+            level,
+        };
+        let copy_confirmed = self
+            .console
+            .is_copied(&copy_stamp, std::time::Instant::now());
+        let now = (revision, count, search);
+        if self.console.follow && now != self.console.seen {
+            self.console.scroll.handle.scroll_to_bottom();
+        }
+        self.console.seen = now;
         let follow = div()
             .id("console-follow")
             .flex()
@@ -879,10 +761,7 @@ impl Launcher {
                     copy_to_clipboard_quietly(cx, ClipboardItem::new_string(copied.clone()));
                     this.console
                         .mark_copied(copy_stamp.clone(), std::time::Instant::now());
-                    if game {
-                        this.console.shared = None;
-                        this.console.unshare_error = None;
-                    }
+                    this.console.shared = None;
                     cx.notify();
                 })),
                 nothing_to_act_on,

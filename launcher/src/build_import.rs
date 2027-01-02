@@ -96,7 +96,7 @@ fn base_for(
 
 /// Installs the game program at `path` (or the one inside an archive there) as a new version on
 /// the game files of `requested` (default: [`base_for`]), prepared from another version where it
-/// can be, and uses it for the selected Horizon instance. Importing the same program again uses
+/// can be, and uses it for the selected KNG Client instance. Importing the same program again uses
 /// the version it made before. Refused before anything is read unless the player said they trust
 /// the build (`trust_unsigned`), as a developer installation is (`developer_install::install`).
 pub fn import(
@@ -119,7 +119,7 @@ pub fn import_for(
     trust_unsigned: bool,
 ) -> Result<String, String> {
     if !trust_unsigned {
-        return Err(tr("An imported build is unsigned: Horizon can't check where it came from. If you trust it, pass --trust-unsigned.").into());
+        return Err(tr("An imported build is unsigned: KNG Client can't check where it came from. If you trust it, pass --trust-unsigned.").into());
     }
     let file = path.file_name().map_or_else(
         || path.display().to_string(),
@@ -165,7 +165,7 @@ pub fn holds_game(path: &Path) -> bool {
 
 fn not_a_game(file: &str) -> String {
     trf(
-        "{file} is not a Horizon game for this computer.",
+        "{file} is not a KNG Client game for this computer.",
         &[("file", file)],
     )
 }
@@ -265,26 +265,9 @@ fn read_at_most(from: impl Read, file: &str) -> Result<Vec<u8>, String> {
     Ok(program)
 }
 
-/// A Linux game import must have a native 64-bit little-endian ELF header. This
-/// follows the launcher's architecture (x86_64 or aarch64), not optional binfmt
-/// emulation. Both ordinary executables and position-independent ones are allowed.
-/// This is recognition, not a complete ELF loader or a guarantee the game can start.
-fn linux_elf_for(program: &[u8], architecture: &str) -> bool {
-    let machine = match architecture {
-        "x86_64" => 62u16,   // EM_X86_64
-        "aarch64" => 183u16, // EM_AARCH64
-        _ => return false,
-    };
-    program.len() >= 64
-        && program.starts_with(b"\x7fELF\x02\x01\x01") // ELFCLASS64, ELFDATA2LSB, EV_CURRENT
-        && matches!(&program[16..18], [2, 0] | [3, 0]) // ET_EXEC or ET_DYN (PIE)
-        && program[18..20] == machine.to_le_bytes()
-        && program[20..24] == 1u32.to_le_bytes() // EV_CURRENT
-        && program[52..54] == 64u16.to_le_bytes() // ELF64 header size
-}
-
-/// Whether `program` has this platform's executable format and the exact game
-/// executable identity signature.
+/// Whether `program` is a KNG Client game for this computer: it starts as this platform's programs
+/// do (PE on Windows, Mach-O on macOS, ELF elsewhere: a Linux build picked on Windows would
+/// only fail to start) and carries the exact game executable identity signature.
 fn is_game(program: &[u8]) -> bool {
     let format = if cfg!(target_os = "linux") {
         linux_elf_for(program, std::env::consts::ARCH)

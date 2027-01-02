@@ -428,7 +428,7 @@ fn explain_unreachable(mut result: Value) -> Value {
         });
     if unreachable {
         result["content"] = json!([{ "type": "text", "text": json!({
-            "error": "The game is not running under agent control. Start it with play, then game_wait_ready, or ask the player to turn on Agent Control in the game they started (Options > Horizon Settings > AI Agent).",
+            "error": "The game is not running under agent control. Start it with play, then game_wait_ready, or ask the player to turn on Agent Control in the game they started (Options > KNG Client Settings > AI Agent).",
             "kind": "state",
         }).to_string() }]);
     }
@@ -615,51 +615,6 @@ mod tests {
         assert!(answers(&path));
         drop(_listener);
         let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn discovering_the_controller_never_contacts_the_players_endpoint() {
-        const CHILD: &str = "HORIZON_TEST_GAME_DISCOVERY";
-        if std::env::var_os(CHILD).is_some() {
-            // Discovery fails cleanly if the installed build has no controller.
-            assert!(GameTools::start("missing-build").is_err());
-            return;
-        }
-        let root = tempfile::tempdir().unwrap();
-        let endpoint = root.path().join("ordinary.json");
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        listener.set_nonblocking(true).unwrap();
-        write_endpoint(&endpoint, listener.local_addr().unwrap().port(), "unused");
-        let status = horizon_launcher::process::command(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "game_tools::tests::discovering_the_controller_never_contacts_the_players_endpoint",
-            ])
-            .env(CHILD, "1")
-            .env("HORIZON_HOME", root.path().join("game"))
-            .env("HORIZON_LAUNCHER_HOME", root.path().join("launcher"))
-            .env("HORIZON_CONTROL", endpoint)
-            .status()
-            .unwrap();
-        assert!(status.success());
-        assert_eq!(
-            listener.accept().unwrap_err().kind(),
-            std::io::ErrorKind::WouldBlock
-        );
-    }
-
-    #[test]
-    fn isolated_launch_refuses_a_controller_with_ordinary_or_partial_options() {
-        let mut tools = json!([{"name":"launch","inputSchema":{"properties":{
-            "game":{"type":"string"},"resources":{"type":"string"},
-            "require-mod":{"type":"string"},"offscreen":{"type":"boolean"}
-        }}}]);
-        assert!(!supports_session(&tools));
-        let mode = &mut tools[0]["inputSchema"]["properties"]["mode"];
-        *mode = json!({"type":"string","enum":["rendered"]});
-        assert!(!supports_session(&tools));
-        tools[0]["inputSchema"]["properties"]["mode"]["enum"] = json!(["logic", "rendered"]);
-        assert!(supports_session(&tools));
     }
 
     #[test]

@@ -64,10 +64,10 @@ static MOD_LINKS: [mod_links::Links; 2] = [
 /// Registers Horizon's in-game parts with the game. The executable calls it before it runs the
 /// game, and so does the launcher's generated executable for native mods.
 pub fn register() {
-    // Horizon's mark in the windows and the taskbar (branding: the plain game keeps the default
+    // King Client's mark in the windows and the taskbar (branding: the plain game keeps the default
     // icon), and the menus' look, here too for the native-mod executable, which starts the game
     // without `horizon_game::main`.
-    horizon_game::set_icon_png(horizon_theme::ICON_PNG);
+    horizon_game::set_icon_png(include_bytes!("../assets/king-client.png"));
     horizon_game::set_launcher_download(horizon_addresses::LAUNCHER_DOWNLOAD);
     horizon_game::give_menu_look();
     horizon_game::register_builtin_mod(horizon_game::BuiltinMod {

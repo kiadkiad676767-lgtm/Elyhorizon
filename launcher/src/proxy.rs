@@ -3,8 +3,8 @@
 //! `proxy` in `settings.json`) wins; without it the usual `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`
 //! and `NO_PROXY` variables apply, so a launcher started from a shell that has them needs nothing.
 //!
-//! What goes through it: Horizon's releases and the launcher's own update, Minecraft's files and
-//! Java from Mojang, Modrinth, CurseForge, Horizon's mod registry, pictures, Microsoft sign-in,
+//! What goes through it: KNG Client's releases and the launcher's own update, Minecraft's files and
+//! Java from Mojang, Modrinth, CurseForge, KNG Client's mod registry, pictures, Microsoft sign-in,
 //! Tailscale's API, the jars a modpack import downloads, and the crates and horizon-mixins a
 //! native build's Cargo downloads ([`for_programs`]). A local address never does, and the
 //! Servers page's calls to a game server's API (`servers.rs`) build their agent without it: they
@@ -42,142 +42,6 @@ pub fn spec_for(url: &str) -> Option<String> {
 /// The proxy to reach `url` through: `spec_for`'s address, read as one.
 pub fn for_url(url: &str) -> Option<ureq::Proxy> {
     spec_for(url).and_then(|spec| horizon_port_pack::net::parse(&spec))
-}
-
-/// Parses certificates from PEM or DER bytes, returning only those that `RootCertStore::add`
-/// accepts (valid CA certificates). Tries PEM first; if no certificates were added from a PEM
-/// bundle (or the input is DER), falls back to DER.
-///
-/// This is the single parsing path shared by `validate_cert_file`, `build_tls_config`,
-/// and `downloads::build_client`, so both HTTP clients agree on which certificates from a
-/// bundle are usable.
-pub fn parse_certs(bytes: &[u8]) -> Vec<CertificateDer<'static>> {
-    let mut valid = Vec::new();
-    let mut test_store = RootCertStore::empty();
-
-    let mut cursor = BufReader::new(bytes);
-    for cert in rustls_pemfile::certs(&mut cursor).flatten() {
-        let der = cert.clone();
-        if test_store.add(cert).is_ok() {
-            valid.push(der);
-        }
-    }
-
-    if valid.is_empty() {
-        let cert = CertificateDer::from(bytes.to_vec());
-        let der = cert.clone();
-        if test_store.add(cert).is_ok() {
-            valid.push(der);
-        }
-    }
-
-    valid
-}
-
-/// Validates that the certificate file exists and contains at least one valid CA certificate.
-pub fn validate_cert_file(path_str: &str) -> Result<(), String> {
-    let path = std::path::Path::new(path_str);
-    if !path.exists() || !path.is_file() {
-        return Err("Certificate file not found.".to_string());
-    }
-    let bytes = std::fs::read(path).map_err(|_| "Certificate file cannot be read.".to_string())?;
-    if parse_certs(&bytes).is_empty() {
-        return Err("Invalid or non-CA certificate file.".to_string());
-    }
-    Ok(())
-}
-
-fn build_tls_config(path_str: Option<&str>) -> Option<Arc<rustls::ClientConfig>> {
-    let mut root_store = RootCertStore::empty();
-
-    if let Ok(native_certs) = rustls_native_certs::load_native_certs() {
-        for cert in native_certs {
-            let _ = root_store.add(cert);
-        }
-    }
-    root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-
-    if let Some(p) = path_str {
-        if let Ok(cert_bytes) = std::fs::read(p) {
-            let certs = parse_certs(&cert_bytes);
-            if certs.is_empty() {
-                eprintln!(
-                    "Warning: Failed to parse custom certificate {}. Using default roots.",
-                    p
-                );
-            } else {
-                for cert in certs {
-                    let _ = root_store.add(cert);
-                }
-            }
-        } else {
-            eprintln!(
-                "Warning: Failed to read custom certificate {}. Using default roots.",
-                p
-            );
-        }
-    }
-
-    // `SSL_CERT_FILE` is a Unix convention that `rustls-native-certs` reads via openssl-probe.
-    // Also read it explicitly here so it works on Windows and macOS, and so the UI's wording
-    // ("SSL_CERT_FILE is used instead") is accurate on every platform.
-    if let Ok(env_path) = std::env::var("SSL_CERT_FILE") {
-        if !env_path.trim().is_empty() {
-            match std::fs::read(env_path.trim()) {
-                Ok(bytes) => {
-                    let certs = parse_certs(&bytes);
-                    for cert in certs {
-                        let _ = root_store.add(cert);
-                    }
-                }
-                Err(e) => {
-                    eprintln!(
-                        "Warning: Failed to read SSL_CERT_FILE {}: {e}",
-                        env_path.trim()
-                    );
-                }
-            }
-        }
-    }
-
-    match rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::aws_lc_rs::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    {
-        Ok(builder) => Some(Arc::new(
-            builder
-                .with_root_certificates(root_store)
-                .with_no_client_auth(),
-        )),
-        Err(e) => {
-            eprintln!("Warning: Failed to build TLS config: {e}. Using default roots.");
-            None
-        }
-    }
-}
-
-/// Gives every part of the launcher the setting in `set`, whose lock the caller holds: of two
-/// changes at once, the one that set the setting last is also the one the agents get.
-fn publish(set: &MutexGuard<'static, ProxyState>) {
-    let (proxy, cert_path) = (**set).clone().unwrap_or_default();
-    if let Some(config) = build_tls_config(cert_path.as_deref()) {
-        *SHARED_TLS_CONFIG.lock().unwrap_or_else(|e| e.into_inner()) = Some(config.clone());
-        horizon_port_pack::net::set_tls_config(Some(config));
-    }
-    horizon_port_pack::net::set_proxy(proxy);
-}
-
-pub fn tls_config(builder: ureq::AgentBuilder) -> ureq::AgentBuilder {
-    if let Some(config) = SHARED_TLS_CONFIG
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-    {
-        builder.tls_config(config.clone())
-    } else {
-        builder
-    }
 }
 
 /// Whether `url` is on this computer: `localhost` (or a name under it), a loopback IP, as the

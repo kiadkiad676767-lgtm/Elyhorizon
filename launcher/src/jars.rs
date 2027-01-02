@@ -228,7 +228,7 @@ pub(crate) fn prepare_with(
         BTreeMap::new()
     } else {
         lookup(&unpinned).map_err(|reason| PrepareError::Lookup {
-            missing: missing_entries(&missing),
+            missing: missing_entries(),
             reason,
         })?
     };
@@ -265,138 +265,11 @@ pub(crate) fn prepare_with(
         source,
     })?;
     for (url, host, jar, path) in downloads {
-        let downloaded =
-            download(&url, host, jar, &path).map_err(|reason| PrepareError::Download {
-                jar: Box::new(jar.clone()),
-                path: path.clone(),
-                reason,
-            });
-        if let Err(error) = downloaded {
-            hashes.save(&cache);
-            return Err(error);
-        }
-        // The download checked its SHA-512 as it wrote it.
-        if let Ok(file) = fs::File::open(&path) {
-            hashes.remember(&path, Stamp::of(&file), jar.sha512());
-        }
-    }
-    hashes.save(&cache);
-    Ok(())
-}
-
-/// What the cache remembers of a jar it hashed: its size and modification time then. The same
-/// size and time are taken to mean the same bytes, as build tools take them; any change is
-/// hashed again.
-#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
-struct Stamp {
-    size: u64,
-    /// Nanoseconds since the Unix epoch.
-    modified: u128,
-}
-
-impl Stamp {
-    fn of(file: &fs::File) -> Option<Self> {
-        let meta = file.metadata().ok()?;
-        let modified = meta.modified().ok()?;
-        let modified = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
-        Some(Self {
-            size: meta.len(),
-            modified: modified.as_nanos(),
-        })
-    }
-}
-
-/// The SHA-512 of each cached jar, by file name, with the [`Stamp`] it had when hashed: Play
-/// hashes a jar once, not on every start (hundreds of megabytes on a modded instance).
-/// `jars/.hashes.json`, beside the jars; a missing or unreadable list only means hashing again.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
-struct Hashes {
-    jars: BTreeMap<String, (Stamp, String)>,
-    #[serde(skip)]
-    changed: bool,
-}
-
-/// The list's name in the jar cache: Storage doesn't count it as an unused jar.
-pub(crate) const HASHES: &str = ".hashes.json";
-
-impl Hashes {
-    fn load(cache: &Path) -> Self {
-        fs::read(cache.join(HASHES))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
-    }
-
-    fn name(path: &Path) -> Option<String> {
-        path.file_name()?.to_str().map(str::to_owned)
-    }
-
-    /// The SHA-512 remembered for `path`, if it still has the `stamp` it was hashed with: a
-    /// same-size, same-mtime rewrite of the bytes is taken for the jar that was hashed ([`Stamp`]).
-    fn known(&self, path: &Path, stamp: Option<Stamp>) -> Option<&str> {
-        let (kept, hash) = self.jars.get(&Self::name(path)?)?;
-        (Some(*kept) == stamp).then_some(hash.as_str())
-    }
-
-    fn remember(&mut self, path: &Path, stamp: Option<Stamp>, sha512: &str) {
-        if let (Some(name), Some(stamp)) = (Self::name(path), stamp) {
-            self.jars.insert(name, (stamp, sha512.to_owned()));
-            self.changed = true;
-        }
-    }
-
-    /// Writes the list when it changed: a new file renamed over the old one.
-    fn save(&self, cache: &Path) {
-        if !self.changed || fs::create_dir_all(cache).is_err() {
-            return;
-        }
-        let Ok(text) = serde_json::to_vec(self) else {
-            return;
-        };
-        // A counter beside the pid: two saves in one process can't meet on one `.part` file.
-        static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = SAVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let part = cache.join(format!("{HASHES}.{}.{n}.part", std::process::id()));
-        if fs::write(&part, text)
-            .and_then(|()| fs::rename(&part, cache.join(HASHES)))
-            .is_err()
-        {
-            let _ = fs::remove_file(&part);
-        }
-    }
-}
-
-/// The original jars listed by a mod package at `path`, or empty if it cannot be read as one.
-pub(crate) fn listed_in_package(path: &Path) -> Vec<JarRef> {
-    Package::read_with(path, Rules::Built)
-        .map(|package| package.manifest.jar)
-        .unwrap_or_default()
-}
-
-/// Delete cached jars from `candidates` that no remaining mod package in `home` still lists.
-pub(crate) fn prune_unused(home: &Path, candidates: &[JarRef]) {
-    if candidates.is_empty() {
-        return;
-    }
-    prune_in(
-        home,
-        candidates,
-        &[
-            &crate::backend::version_dir(""),
-            &crate::native_mods::root().join("server-builds"),
-        ],
-    );
-}
-
-// Unlike discovery, deletion cannot treat an unreadable directory or package as absent.
-fn visit(dir: &Path, mut entry: impl FnMut(&Path) -> io::Result<()>) -> io::Result<()> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound && !dir.is_symlink() => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    for item in entries {
-        entry(&item?.path())?;
+        download(&url, host, jar, &path).map_err(|reason| PrepareError::Download {
+            jar: Box::new(jar.clone()),
+            path,
+            reason,
+        })?;
     }
     Ok(())
 }

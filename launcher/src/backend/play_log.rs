@@ -1,5 +1,4 @@
 use super::{data_dir, PlayStepFailure, PlayStepTimer};
-use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::atomic::AtomicBool;
 
@@ -22,7 +21,7 @@ pub fn prepare_command(cmd: Command) -> Result<(Command, RuntimeGuard), String> 
             lock_step.done();
             leases
         }
-        // Leases keep cleanup away from what a running game uses, and only Horizon's own game
+        // Leases keep cleanup away from what a running game uses, and only KNG Client's own game
         // runs from what the launcher cleans up: Java Edition starts without them (#18018).
         // A busy tree is a cleanup that ends soon, and its message says to wait for it.
         Err(error)
@@ -97,17 +96,12 @@ pub fn prepare_command(cmd: Command) -> Result<(Command, RuntimeGuard), String> 
     ))
 }
 
-pub(super) fn spawn(
-    cmd: &mut Command,
-    stop: Option<&AtomicBool>,
-) -> Result<(Child, Option<PathBuf>), String> {
-    starting(cmd, |cmd| {
-        crate::run_leases::spawn_captured(cmd, true, stop).map_err(|error| {
-            crate::i18n::trf(
-                "Could not complete game launch: {error}",
-                &[("error", &error.to_string())],
-            )
-        })
+pub(super) fn spawn(cmd: &mut Command) -> Result<Child, String> {
+    crate::run_leases::spawn(cmd, true).map_err(|error| {
+        crate::i18n::trf(
+            "Could not complete game launch: {error}",
+            &[("error", &error.to_string())],
+        )
     })
 }
 

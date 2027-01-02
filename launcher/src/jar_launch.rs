@@ -18,44 +18,62 @@ use std::{
 /// wrapper, each step said and timed.
 pub(crate) fn prepare(
     mut command: Command,
-    profile: impl FnOnce(&mut Command) -> Result<(), String>,
-    launch: &Launch,
-    stop: &std::sync::atomic::AtomicBool,
-    tx: &Sender<Msg>,
-    steps: &mut crate::play_step::Steps<'_>,
-) -> Result<Command, String> {
-    // Main's per-step stderr timers (#23001) ride on `steps` now: a failed sub-step fails its
-    // timer (category only) instead of logging a done line when the start ends.
-    steps.say(
-        "profile",
-        "applying the instance's profile",
-        tr("Applying the instance's profile…").into(),
-    );
-    if let Err(error) = profile(&mut command) {
-        steps.fail(horizon_launcher::backend::PlayStepFailure::Failed);
-        return Err(error);
-    }
-    steps.say(
-        "jars",
-        "preparing Java jars",
-        tr("Preparing Java jars…").into(),
-    );
-    let jars = with_consent(tx, |permission| {
-        jars::prepare_launch(&mut command, launch, permission)
-    })
-    .map_err(|error| error.to_string());
-    if let Err(error) = jars {
-        steps.fail(horizon_launcher::backend::PlayStepFailure::Failed);
-        return Err(error);
-    }
-    steps.time("pre_launch", "wrapping launch command");
-    match launch::wrap_stoppable(command, launch, stop) {
-        Ok(cmd) => Ok(cmd),
-        Err(error) => {
-            steps.fail(horizon_launcher::backend::PlayStepFailure::Failed);
-            Err(error)
-        }
-    }
+    profile: impl FnOnce(&mut Command) -> Result<(), String> + Send + 'static,
+    launch: Launch,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    run: Option<String>,
+    tx: Sender<Msg>,
+) {
+    std::thread::spawn(move || {
+        let profile_step = crate::play_step::begin(
+            &tx,
+            "applying the instance's profile",
+            tr("Applying the instance's profile…").into(),
+        );
+        let prepared = match profile(&mut command) {
+            Ok(()) => {
+                profile_step.done();
+                let jars_step = crate::play_step::begin(
+                    &tx,
+                    "preparing Java jars",
+                    tr("Preparing Java jars…").into(),
+                );
+                match with_consent(&tx, |permission| {
+                    jars::prepare_launch(&mut command, &launch, permission)
+                }) {
+                    Ok(()) => {
+                        jars_step.done();
+                        let wrap_step = horizon_launcher::backend::PlayStepTimer::start(
+                            "wrapping launch command",
+                        );
+                        match launch::wrap_stoppable(command, &launch, &stop) {
+                            Ok(cmd) => {
+                                wrap_step.done();
+                                Ok(cmd)
+                            }
+                            Err(error) => {
+                                wrap_step
+                                    .failed(horizon_launcher::backend::PlayStepFailure::Failed);
+                                Err(error)
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        jars_step.failed(horizon_launcher::backend::PlayStepFailure::Failed);
+                        Err(error.to_string())
+                    }
+                }
+            }
+            Err(error) => {
+                profile_step.failed(horizon_launcher::backend::PlayStepFailure::Failed);
+                Err(error)
+            }
+        };
+        let _ = tx.send(Msg::JarClient {
+            run,
+            prepared: Box::new(prepared),
+        });
+    });
 }
 
 /// Used only from background jobs: the UI owns the one complete-set prompt.

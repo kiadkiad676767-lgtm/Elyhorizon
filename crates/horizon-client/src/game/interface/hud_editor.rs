@@ -1,8 +1,8 @@
 //! The HUD editor (`docs/pvp.md`): the PvP & HUD widgets on the game, each in a frame the
 //! player drags anywhere (snapping to the screen's edges and middle and to the other
 //! widgets), resizes with the wheel and sends back to its corner with a right click; buttons
-//! for the text colour, shadow, boxes and their opacity, and Reset. Opened from the PvP & HUD
-//! page or its key. Nothing here reaches the server.
+//! for the text colour, shadow, boxes and their opacity, and Reset. Opened from an options page
+//! or its key. Nothing here reaches the server.
 use super::{Game, Screen};
 use horizon_client::{
     hud::{HudBatch, rgba},
@@ -18,8 +18,8 @@ pub(super) struct HudEditor {
     drag: Option<(WidgetId, f32, f32)>,
     /// The lines the dragged box snapped to: a vertical one at x, a horizontal one at y.
     guides: (Option<f32>, Option<f32>),
-    /// Opened from the PvP & HUD page: Done goes back there.
-    from_options: bool,
+    /// Opened from an options page: Done goes back there.
+    return_page: Option<horizon_client::options_ui::Page>,
 }
 
 /// The style buttons, two to a row, then Reset and Done.
@@ -67,15 +67,16 @@ impl Game<'_> {
         self.native_input.mappings.release_all();
         self.keys.clear();
         self.pvp.editor = Some(HudEditor {
-            from_options,
+            return_page: from_options.then(|| self.ui.options.page()),
             ..HudEditor::default()
         });
         self.capture(false);
     }
     pub(super) fn close_hud_editor(&mut self) {
+        let return_page = self.pvp.editor.take().and_then(|e| e.return_page);
         self.settings.save(&Self::options_path());
-        if self.pvp.editor.as_ref().is_some_and(|e| e.from_options) {
-            self.open_options_at(false, horizon_client::options_ui::Page::Pvp);
+        if let Some(page) = return_page {
+            self.open_options_at(false, page);
         } else {
             self.set_screen(Screen::Playing);
         }

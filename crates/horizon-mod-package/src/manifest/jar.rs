@@ -82,6 +82,10 @@ struct RequirementFields {
     url: Option<String>,
 }
 
+fn both_sides() -> Side {
+    Side::Both
+}
+
 impl JarRequirement {
     /// Whether an installation of `side` needs this file: a client needs every jar, a
     /// server (a dedicated server, the server export, a headless run) only those whose side

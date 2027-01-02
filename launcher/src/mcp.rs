@@ -13,7 +13,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 /// What an agent reads before its first call.
-const INSTRUCTIONS: &str = concat!("Manage Horizon, a Rust reimplementation of Minecraft Java Edition: install versions, prepare them from the player's own Minecraft, start the client or a dedicated server. Every tool is a horizon-launcher CLI command of the same name (mods_search is horizon-launcher mods search). Once play started the game, or the player turned on Agent Control in a game they started, the game_* tools play it: game_state, game_ui (every widget of the open screen), game_click, game_goto, game_screenshot... ", horizon_mcp::untrusted_rule!());
+const INSTRUCTIONS: &str = concat!(
+    "Manage KNG Client, a Rust reimplementation of Minecraft Java Edition: install versions, prepare them from the player's own Minecraft, start the client or a dedicated server. Every tool is a horizon-launcher CLI command of the same name (mods_search is horizon-launcher mods search). Once play started the game, or the player turned on Agent Control in a game they started, the game_* tools play it: game_state, game_ui (every widget of the open screen), game_click, game_goto, game_screenshot... ",
+    horizon_mcp::untrusted_rule!()
+);
 
 /// The revisions this server advertises: `horizon_mcp` serves them (`2026-07-28` stateless,
 /// `2025-06-18` for the clients that still open with `initialize`).
@@ -38,7 +41,7 @@ fn session_tools() -> Value {
     let none = json!({ "type": "object", "properties": {} });
     let jar_downloads = json!({ "type": "boolean", "description": "Explicit consent to download missing original Java asset/data jars from Modrinth for this launch. Default: false; verified cached jars work offline." });
     json!([
-        { "name": "play", "description": "Start the Horizon client (a game window on the player's screen) under agent control: the game_* tools then play it. Returns once it has started; game_wait_ready waits for the world. CLI: horizon-launcher play",
+        { "name": "play", "description": "Start the KNG Client client (a game window on the player's screen) under agent control: the game_* tools then play it. Returns once it has started; game_wait_ready waits for the world. CLI: horizon-launcher play",
           "inputSchema": { "type": "object", "properties": { "version": version,
             "allow_jar_downloads": jar_downloads,
             "instance": { "type": "string", "description": "The instance to play, by name or id (instance_list). Default: the selected one." },
@@ -49,7 +52,7 @@ fn session_tools() -> Value {
             "offscreen": { "type": "boolean", "description": "Render without showing a window (game_screenshot still works)." },
             "arg": { "type": "array", "items": { "type": "string" }, "description": "Extra game arguments, passed through as-is (for example \"--server-thread\"). They decide what the game joins, reads, writes and deletes (--server, --session-file, --smoke-report): needs confirm, only when the player asks." },
             "confirm": { "type": "boolean", "description": "true once the player agreed to the extra game arguments in arg." } } } },
-        { "name": "server", "description": "Start a Horizon dedicated server. It runs until server_stop or the end of this MCP session. Requires agreeing to the Minecraft EULA. CLI: horizon-launcher server",
+        { "name": "server", "description": "Start a KNG Client dedicated server. It runs until server_stop or the end of this MCP session. Requires agreeing to the Minecraft EULA. CLI: horizon-launcher server",
           "inputSchema": { "type": "object", "properties": { "version": version, "allow_jar_downloads": jar_downloads, "dir": { "type": "string", "description": "The server's folder. Default: the launcher's server folder." }, "accept_eula": { "type": "boolean", "description": "Agree to the Minecraft EULA (https://aka.ms/MinecraftEULA) on the player's behalf. Only with their consent." } } } },
         { "name": "server_command", "description": "Send a console command to the server started with server (for example \"list\" or \"say hello\"), and return the lines it printed in reply. A console command runs at full permission, so it needs confirm: true, once the player agreed to this command.",
           "annotations": { "destructiveHint": true },
@@ -386,11 +389,11 @@ impl Session {
                 server_command_needs_confirm(args)?;
                 let command = server_command_line(args)?;
                 let server = self.running_server()?;
-                let before = server.log.lock().unwrap_or_else(|e| e.into_inner()).seen();
+                let before = server.log.lock().unwrap_or_else(|e| e.into_inner()).len();
                 server.running.send(&command);
                 std::thread::sleep(Duration::from_millis(700));
                 let log = server.log.lock().unwrap_or_else(|e| e.into_inner());
-                let reply = log.since(before);
+                let reply: Vec<_> = log.iter().skip(before.min(log.len())).cloned().collect();
                 Ok(if reply.is_empty() {
                     "(no output yet)".into()
                 } else {
@@ -428,6 +431,7 @@ impl Session {
                 let accounts = Accounts::load();
                 let sign_in = self.sign_in.as_ref().map(|s| match s.state() {
                     SignInState::Starting => json!({ "state": "starting" }),
+                    SignInState::Browser(url) => json!({ "state": "waiting for the browser", "link": url }),
                     SignInState::Working(phase) => json!({ "state": "working", "phase": phase }),
                     SignInState::Code(c) => json!({ "state": "waiting for the player", "link": c.verification_uri, "code": c.user_code }),
                     SignInState::Done(Ok(a)) => json!({ "state": "signed in", "name": a.name }),
@@ -437,7 +441,7 @@ impl Session {
                 let uuids: Vec<String> = accounts.accounts.iter().map(|a| a.uuid.clone()).collect();
                 let statuses = account::session::statuses(store, &uuids);
                 Ok(serde_json::to_string_pretty(&json!({
-                    "accounts": accounts.accounts.iter().zip(statuses).map(|(a, status)| json!({ "name": a.name, "uuid": a.uuid, "authentication": status })).collect::<Vec<_>>(),
+                    "accounts": accounts.accounts.iter().map(|a| json!({ "name": a.name, "uuid": a.uuid, "profile_uuid": a.profile_uuid(), "provider": if a.is_ely() { "elyby" } else { "microsoft" }, "authentication": account::session::status(account::store(), &a.uuid) })).collect::<Vec<_>>(),
                     "plays_as": accounts.selected().map(|a| a.name.clone()),
                     "sign_in_configured": account::client_id().is_some(),
                     // Sign-ins outlast the launcher: in the keychain, or in the secrets file
@@ -445,7 +449,8 @@ impl Session {
                     "keychain": account::no_keychain(&accounts.accounts).is_none(),
                     "secrets_file": account::in_secrets_file(),
                     // Play needs an account that owns the game (the owner gate).
-                    "owner": accounts.has_owner(store),
+                    "owner": accounts.has_owner(account::store()),
+                    "can_play": accounts.can_play(account::store()),
                     "sign_in": sign_in,
                 }))
                 .unwrap())
@@ -769,7 +774,6 @@ mod tests {
             client: None,
             sign_in: None,
             game: None,
-            isolated: false,
         };
         let err = session
             .call(

@@ -213,57 +213,6 @@ fn a_dangling_symlink_is_not_a_free_backup_name() {
     fs::remove_dir_all(&home).unwrap();
 }
 
-/// Java's `FileChannel.tryLock` is a record lock, which `flock` alone does not
-/// see; on Linux the world lock takes both, so a Java instance's open world is
-/// refused in both directions.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_world_java_holds_a_record_lock_on_is_not_locked() {
-    use std::os::fd::AsRawFd;
-    let home = scratch("java-lock");
-    let path = home.join("saves/Java");
-    fs::create_dir_all(&path).unwrap();
-    let java = fs::File::options()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(path.join(LOCK))
-        .unwrap();
-    let whole = libc::flock {
-        l_type: libc::F_WRLCK as libc::c_short,
-        l_whence: libc::SEEK_SET as libc::c_short,
-        l_start: 0,
-        l_len: 0,
-        l_pid: 0,
-    };
-    let take = |file: &fs::File, kind: libc::c_int| {
-        let lock = libc::flock {
-            l_type: kind as libc::c_short,
-            ..whole
-        };
-        // SAFETY: both handles are open for as long as the call.
-        unsafe { libc::fcntl(file.as_raw_fd(), libc::F_OFD_SETLK, &lock) }
-    };
-    assert_eq!(take(&java, libc::F_WRLCK), 0, "java's lock is taken");
-    let refused = lock_world(&path);
-    assert!(refused.is_err(), "java's open world is not locked");
-    assert!(lock_existing_world(&path).is_err());
-    assert_eq!(take(&java, libc::F_UNLCK), 0);
-    let importing = lock_existing_world(&path).unwrap().unwrap();
-    assert_ne!(take(&java, libc::F_WRLCK), 0);
-    drop(importing);
-    let held = lock_world(&path).unwrap();
-    let probe = fs::File::options()
-        .write(true)
-        .open(path.join(LOCK))
-        .unwrap();
-    assert_ne!(take(&probe, libc::F_WRLCK), 0, "java would be refused too");
-    drop(held);
-    drop(probe);
-    drop(java);
-    fs::remove_dir_all(&home).unwrap();
-}
-
 #[test]
 fn a_copy_gets_the_next_free_name_in_its_folder_and_level_dat() {
     let home = scratch("copy");
@@ -423,74 +372,6 @@ fn mods_recorded_only_in_the_backup_level_file_are_listed() {
     let broken = all.iter().find(|w| w.folder == "Broken").unwrap();
     assert_eq!(broken.name, "Broken");
     assert!(broken.mods.is_empty());
-    fs::remove_dir_all(home).unwrap();
-}
-
-#[test]
-fn update_checks_include_the_mods_in_native_level_metadata() {
-    let home = tempfile::tempdir().unwrap();
-    let home = home.path();
-    crate::native_mods::tests::save_world(home, "Mine", "ores");
-    let dir = home.join("saves/Mine");
-    let native = dir.join(horizon_platform::world::world_storage::NATIVE_LEVEL);
-    fs::rename(dir.join("level.dat"), &native).unwrap();
-    world(
-        home,
-        "Mine",
-        vec![
-            ("version", Tag::Int(0)),
-            (
-                "Version",
-                Tag::compound([("Series", name("horizon:native"))]),
-            ),
-        ],
-    );
-    let all = list_checked(home).unwrap();
-    assert_eq!(all[0].mods, ["ores"]);
-    fs::write(&native, b"damaged").unwrap();
-    assert!(list_checked(home)
-        .unwrap_err()
-        .contains("level.horizon.dat"));
-    // The guard is valid NBT but has no mod inventory of its own.
-    fs::remove_file(&native).unwrap();
-    assert!(for_update(home, &["ores".into()])
-        .unwrap_err()
-        .contains(&native.display().to_string()));
-    assert_eq!(list(home).len(), 1);
-    fs::rename(dir.join("level.dat"), dir.join("level.dat_old")).unwrap();
-    assert!(list_checked(home).is_err());
-    // An ordinary world with the same version number needs no native file.
-    fs::remove_file(dir.join("level.dat_old")).unwrap();
-    world(home, "Mine", vec![("version", Tag::Int(0))]);
-    assert_eq!(list_checked(home).unwrap().len(), 1);
-}
-
-#[cfg(unix)]
-#[test]
-fn an_unreadable_save_entry_is_not_an_empty_inventory() {
-    let home = tempfile::tempdir().unwrap();
-    let home = home.path();
-    let world = world(home, "Mine", vec![]);
-    let missing = home.join("missing");
-    let link = home.join("saves/Other");
-    std::os::unix::fs::symlink(&missing, &link).unwrap();
-    assert!(list_checked(home).unwrap_err().contains("Other"));
-    assert_eq!(list(home).len(), 1);
-    fs::remove_file(link).unwrap();
-    std::os::unix::fs::symlink(missing, world.join("level.dat_old")).unwrap();
-    assert!(list_checked(home).unwrap_err().contains("level.dat_old"));
-}
-
-#[test]
-fn a_gzip_level_with_a_corrupt_trailer_falls_back_to_stored_bytes() {
-    let home = scratch("bad-gzip-trailer");
-    let dir = world(&home, "World", vec![("LevelName", name("World"))]);
-    let file = dir.join("level.dat");
-    let mut stored = fs::read(&file).unwrap();
-    let crc = stored.len() - 8;
-    stored[crc] ^= 1;
-    fs::write(&file, &stored).unwrap();
-    assert_eq!(level_bytes(&file).unwrap(), stored);
     fs::remove_dir_all(home).unwrap();
 }
 

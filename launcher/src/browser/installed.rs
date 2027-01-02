@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 mod transaction;
-pub(super) use transaction::{checked, move_new, staging, write_atomic, FileChange};
+pub(super) use transaction::{checked, move_new, staging, write_atomic};
 
 pub(crate) const MANIFEST: &str = "mod-browser.json";
 /// The folders the browser installs into: an entry's `file` is always inside one of them.
@@ -146,15 +146,6 @@ fn readable_entries<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Entry>
         .collect())
 }
 
-/// A private run may read the selected build but must not repair the player's install.
-pub(crate) fn require_settled(home: &Path) -> Result<(), String> {
-    match home.join(transaction::PENDING).symlink_metadata() {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.to_string()),
-        Ok(_) => Err(serde_json::json!({"kind":"state","error":"mod_install_pending"}).to_string()),
-    }
-}
-
 /// Launch and instance copy must never consume a half-published install.
 pub(crate) fn recover_pending(home: &Path) -> Result<(), String> {
     if home
@@ -182,7 +173,7 @@ impl Installed {
                     "{}: {}",
                     path.display(),
                     std::io::ErrorKind::InvalidData
-                ));
+                ))
             }
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
@@ -242,7 +233,7 @@ pub struct Step {
 }
 
 /// What installing `project` takes, dependencies first, checked before any byte is downloaded:
-/// every file runs in Horizon and has a version to install.
+/// every file runs in KNG Client and has a version to install.
 pub fn plan(source: &dyn Source, project: &Project, everything: bool) -> Result<Vec<Step>, String> {
     if project.kind == Kind::Modpack {
         return Err(format!(
@@ -300,7 +291,7 @@ fn add(
     for id in &version.required {
         let needed = source.project(id).map_err(|_| {
             format!(
-                "{} needs {id} on {}, which isn't a pack Horizon loads (a Java mod?).",
+                "{} needs {id} on {}, which isn't a pack KNG Client loads (a Java mod?).",
                 project.title,
                 source.id().label()
             )
@@ -340,7 +331,7 @@ fn select_version<'a>(
                 &[("pack", &project.title), ("why", why)],
             ),
             None => trf(
-                "{pack} has no version Horizon runs.",
+                "{pack} has no version KNG Client runs.",
                 &[("pack", &project.title)],
             ),
         }
@@ -679,11 +670,6 @@ fn remove_matching(
     // for a file refused by publish's prepare.
     let directory = entry.file.split('/').next() == Some(super::java::MODS_DIR)
         && fs::symlink_metadata(home.join(&entry.file)).is_ok_and(|m| m.is_dir());
-    let removed_jars = if entry.kind == Kind::Mod {
-        crate::jars::listed_in_package(&home.join(&entry.file))
-    } else {
-        Vec::new()
-    };
     let settings = super::horizon::mod_id(&entry)
         .map(|id| super::java::settings(home, &[id], None))
         .transpose()?;
@@ -691,7 +677,6 @@ fn remove_matching(
         .entries
         .retain(|e| !(e.source == entry.source && e.project == entry.project));
     installed.publish(home, Some(&entry.file), None, settings, directory)?;
-    crate::jars::prune_unused(home, &removed_jars);
     Ok(entry)
 }
 
@@ -801,7 +786,7 @@ pub struct DataPackInstall {
 }
 
 /// Downloads a project's data pack (checksum checked) into the world folder `world`, under a
-/// free name. Refused when nothing in it runs in Horizon yet. It isn't recorded with the
+/// free name. Refused when nothing in it runs in KNG Client yet. It isn't recorded with the
 /// browser's installs: the world's data pack list (Home, `worlds datapack-list`) has it.
 pub fn install_datapack(
     source: &dyn Source,
@@ -861,7 +846,7 @@ pub fn install_datapack(
         let coverage = crate::datapacks::coverage(&zip)?;
         if coverage.read.is_empty() {
             return Err(crate::i18n::trf(
-                "{title} would change nothing in Horizon yet: Horizon doesn't read its {files}.",
+                "{title} would change nothing in KNG Client yet: KNG Client doesn't read its {files}.",
                 &[("title", &project.title), ("files", &coverage.not_read())],
             ));
         }
@@ -871,161 +856,6 @@ pub fn install_datapack(
             number,
             coverage,
         })
-    })
-}
-
-/// Dependency relationships computed for one installed mod in an instance.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DependencyStatus {
-    /// Titles of other installed mods that require this mod.
-    pub required_by: Vec<String>,
-    /// Required dependencies that are missing or disabled in this instance.
-    pub missing_deps: Vec<String>,
-}
-
-/// Summary of one installed mod used to compute reverse and missing dependencies.
-#[derive(Clone, Debug)]
-pub struct InstalledModDeps {
-    /// Mod source namespace so identical slugs/IDs from different sources do not collide.
-    pub source: SourceId,
-    /// Identifiers other mods may reference (project id, slug, manifest mod id).
-    pub ids: Vec<String>,
-    /// Display name shown in "Needed by {mods}" and removal warnings.
-    pub title: String,
-    /// Whether this mod is enabled and its file is present.
-    pub active: bool,
-    /// Required dependency identifiers declared by this mod.
-    pub requires: Vec<String>,
-}
-
-/// Computes `required_by` and `missing_deps` for each mod in `mods`.
-/// `resolve_name` optionally turns an unknown dependency `(source, id)` into a display title.
-pub fn compute_dependency_status(
-    mods: &[InstalledModDeps],
-    resolve_name: &dyn Fn(SourceId, &str) -> Option<String>,
-) -> Vec<DependencyStatus> {
-    let mut by_id: std::collections::HashMap<(SourceId, &str), usize> =
-        std::collections::HashMap::new();
-    for (idx, m) in mods.iter().enumerate() {
-        for id in &m.ids {
-            if !id.is_empty() {
-                by_id.entry((m.source, id.as_str())).or_insert(idx);
-            }
-        }
-    }
-    let mut out = vec![DependencyStatus::default(); mods.len()];
-    for (i, m) in mods.iter().enumerate() {
-        for req in &m.requires {
-            if req.is_empty() || m.ids.iter().any(|id| id == req) {
-                continue;
-            }
-            if let Some(&target_idx) = by_id.get(&(m.source, req.as_str())) {
-                if target_idx == i {
-                    continue;
-                }
-                if !out[target_idx].required_by.contains(&m.title) {
-                    out[target_idx].required_by.push(m.title.clone());
-                }
-                if !mods[target_idx].active {
-                    let dep_name = if mods[target_idx].title.is_empty() {
-                        req.clone()
-                    } else {
-                        mods[target_idx].title.clone()
-                    };
-                    if !out[i].missing_deps.contains(&dep_name) {
-                        out[i].missing_deps.push(dep_name);
-                    }
-                }
-            } else {
-                let dep_name = resolve_name(m.source, req).unwrap_or_else(|| req.clone());
-                if !out[i].missing_deps.contains(&dep_name) {
-                    out[i].missing_deps.push(dep_name);
-                }
-            }
-        }
-    }
-    for status in &mut out {
-        status.required_by.sort();
-        status.missing_deps.sort();
-    }
-    out
-}
-
-/// Collects required dependency IDs for a tracked `entry` in `home` from:
-/// 1. `entry.required_deps` (recorded at install time),
-/// 2. local `.hmod` `horizon-mod.toml` `[dependencies]` (non-optional),
-/// 3. Horizon's in-memory registry index `v.requires`.
-pub fn entry_required_deps(home: &Path, entry: &Entry) -> Vec<String> {
-    let mut deps = entry.required_deps.clone();
-    if let Some(path) = entry.path(home) {
-        if let Ok(pkg) = horizon_platform::mod_package::manifest::Package::read(&path) {
-            for (id, dep) in &pkg.manifest.dependencies {
-                if !dep.details().optional && !deps.contains(id) {
-                    deps.push(id.clone());
-                }
-            }
-        }
-    }
-    if entry.source == SourceId::Horizon {
-        if let Some(index) = super::horizon::known_index() {
-            if let Some(proj) = index.project(&entry.project) {
-                let ver = proj.versions.iter().find(|v| v.version == entry.version);
-                if let Some(v) = ver {
-                    for req in v.requirements() {
-                        if !deps.contains(&req.id) {
-                            deps.push(req.id.clone());
-                        }
-                    }
-                }
-            }
-        }
-    }
-    deps
-}
-
-/// Computes dependency statuses for all tracked `entries` in `home` (for `mods_page` and
-/// removal confirmation).
-pub fn entries_dependency_status(
-    home: &Path,
-    entries: &[Entry],
-    java_instance: bool,
-) -> Vec<DependencyStatus> {
-    let index = super::horizon::known_index();
-    let mods: Vec<InstalledModDeps> = entries
-        .iter()
-        .map(|e| {
-            let mut ids = vec![e.project.clone()];
-            if !e.slug.is_empty() && e.slug != e.project {
-                ids.push(e.slug.clone());
-            }
-            if let Some(mid) = super::horizon::mod_id(e) {
-                if !ids.iter().any(|id| id == mid) {
-                    ids.push(mid.to_owned());
-                }
-            }
-            let missing = file_missing(home, e);
-            let on = if e.kind != Kind::Mod {
-                true
-            } else if java_instance {
-                super::java_instance::is_on(home, e)
-            } else {
-                super::horizon::mod_id(e).is_some_and(|id| super::java::is_enabled(home, id))
-            };
-            InstalledModDeps {
-                source: e.source,
-                ids,
-                title: e.title.clone(),
-                active: on && !missing,
-                requires: entry_required_deps(home, e),
-            }
-        })
-        .collect();
-    compute_dependency_status(&mods, &|source, id| {
-        (source == SourceId::Horizon).then(|| {
-            index
-                .as_ref()
-                .and_then(|idx| idx.project(id).map(|p| p.name.clone()))
-        })?
     })
 }
 

@@ -2190,3 +2190,68 @@ mod row_focus_tests {
         });
     }
 }
+
+/// Verifies GPUI's OpenType `tnum` pipeline end-to-end through the real OS font shaper rather
+/// than `NoopTextSystem` (which gives all glyphs equal width) or hand-rolled font table parsing.
+/// Custom fonts without `tnum` simply render unmodded; macOS is skipped because `MacPlatform`
+/// panics off the main thread in standard `cargo test` worker threads.
+#[cfg(all(
+    test,
+    any(target_os = "linux", target_os = "freebsd", target_os = "windows")
+))]
+mod tabular_shaping_tests {
+    use super::tabular_nums;
+    use gpui::{
+        px, Font, FontFeatures, FontWeight, SharedString, TextRun, TextSystem, WindowTextSystem,
+    };
+    use std::borrow::Cow;
+    use std::sync::Arc;
+
+    fn verify_shaping() {
+        let platform = gpui_platform::current_platform(cfg!(not(target_os = "windows")));
+        let text_system = Arc::new(TextSystem::new(platform.text_system()));
+        text_system
+            .add_fonts(vec![Cow::Borrowed(horizon_theme::fonts::GEIST_SEMIBOLD)])
+            .expect("load Geist SemiBold");
+        let shaper = WindowTextSystem::new(text_system);
+
+        let width_for = |text: &'static str, features: FontFeatures| {
+            let mut font = Font {
+                weight: FontWeight::SEMIBOLD,
+                ..gpui::font(horizon_theme::glass::FONT)
+            };
+            font.features = features;
+            let runs = [TextRun {
+                len: text.len(),
+                font,
+                ..Default::default()
+            }];
+            shaper
+                .shape_line(SharedString::from(text), px(16.), &runs, None)
+                .width
+        };
+
+        let prop_ones = width_for("1111%", FontFeatures::default());
+        let prop_eights = width_for("8888%", FontFeatures::default());
+        assert!(
+            prop_ones < prop_eights,
+            "expected proportional '1111%' ({prop_ones:?}) < '8888%' ({prop_eights:?})"
+        );
+
+        let tab_ones = width_for("1111%", tabular_nums());
+        let tab_eights = width_for("8888%", tabular_nums());
+        assert!(
+            (tab_ones - tab_eights).abs() < px(0.1),
+            "expected tabular '1111%' ({tab_ones:?}) == '8888%' ({tab_eights:?})"
+        );
+    }
+
+    #[test]
+    fn tabular_numbers_equalize_digit_widths_on_platform_text_system() {
+        if cfg!(target_os = "windows") {
+            std::thread::spawn(verify_shaping).join().unwrap();
+        } else {
+            verify_shaping();
+        }
+    }
+}

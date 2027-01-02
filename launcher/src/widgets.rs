@@ -39,7 +39,7 @@ fn hover_is_in(hover: &Mutex<HoverState>, id: &SharedString) -> bool {
 /// listener does more calls it.
 pub(crate) fn note_hover(id: &SharedString, hovered: bool, window: &mut Window) {
     let mut state = HOVER.lock().unwrap_or_else(|e| e.into_inner());
-    let is_on = state.on.as_ref().is_some_and(|h| h == id);
+    let is_on = state.on.as_ref().is_some_and(|(h, _)| h == id);
     if hovered && !is_on {
         state.on = Some(id.clone());
     } else if !hovered && is_on {
@@ -82,11 +82,18 @@ pub(crate) fn hover_ease(
     paint: impl Fn(Div, f32) -> Div + 'static,
     on: horizon_theme::Motion,
 ) -> AnyElement {
-    let hovered = hover_is(id);
-    let t = motion::toward(&format!("{id}-{}", on.name), hovered, on);
-    if !hovered && t <= 0. {
-        // Not hovered: nothing to draw (out of the flow, so it takes no gap either).
-        return div().absolute().into_any_element();
+    let state = HOVER.lock().unwrap_or_else(|e| e.into_inner());
+    // Each transition gets its own animation id, from when it started, so it plays once.
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let start = *START.get_or_init(Instant::now);
+    let key = |dir: &str, at: Instant| {
+        ElementId::named_usize(format!("{id}-{dir}"), (at - start).as_micros() as usize)
+    };
+    let ease = move || motion::eased(on);
+    if let Some((_, at)) = state.on.as_ref().filter(|(h, _)| h == id) {
+        return layer()
+            .with_animation(key("in", *at), ease(), paint)
+            .into_any_element();
     }
     paint(layer(), t).into_any_element()
 }
@@ -100,64 +107,14 @@ pub(crate) fn hover_move(
     el: Stateful<Div>,
     paint: impl Fn(Stateful<Div>, f32) -> Stateful<Div> + 'static,
 ) -> AnyElement {
-    let hovered = hover_is(id);
-    let t = motion::toward(&format!("{id}-move"), hovered, motion::SPRING);
-    if !hovered && t == 0. {
-        return el.into_any_element();
-    }
-    paint(el.relative(), t).into_any_element()
-}
-
-thread_local! {
-    /// The press transition for each button that has been clicked.
-    static PRESSES: std::cell::RefCell<std::collections::HashMap<SharedString, motion::PressState>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
-/// Records left-button presses on `el` for [`press_fade`]. Mouse down and up are discrete input
-/// events, unlike hover, so this does not ride the hover tracking that buttons avoid (#23838).
-pub(crate) fn track_press(el: Stateful<Div>, id: SharedString) -> Stateful<Div> {
-    let down = id.clone();
-    let up = id.clone();
-    let out = id;
-    el.on_mouse_down(gpui::MouseButton::Left, move |_, window, _| {
-        note_press(&down, true, window)
-    })
-    .on_mouse_up(gpui::MouseButton::Left, move |_, window, _| {
-        note_press(&up, false, window)
-    })
-    .on_mouse_up_out(gpui::MouseButton::Left, move |_, window, _| {
-        note_press(&out, false, window)
-    })
-}
-
-fn note_press(id: &SharedString, down: bool, window: &mut Window) {
-    let now = Instant::now();
-    let changed = PRESSES.with_borrow_mut(|presses| {
-        let Some(state) =
-            motion::PressState::transition(presses.get(id).copied(), down, now, motion::still())
-        else {
-            return false;
-        };
-        presses.insert(id.clone(), state);
-        true
-    });
-    if changed {
-        window.refresh();
-    }
-}
-
-/// The button's face `el` eased between its rest look and its pressed look: `paint` draws it at
-/// a strength from 0 (rest) to 1 (pressed) on QUICK, and back out when released. Under reduced
-/// motion the pressed look is drawn at once while down.
-pub(crate) fn press_fade(
-    id: &SharedString,
-    el: Div,
-    paint: impl Fn(Div, f32) -> Div + 'static,
-) -> AnyElement {
-    let state = PRESSES.with_borrow(|presses| presses.get(id).copied());
-    let Some(state) = state else {
-        return el.into_any_element();
+    let state = HOVER.lock().unwrap_or_else(|e| e.into_inner());
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let start = *START.get_or_init(Instant::now);
+    let key = |dir: &str, at: Instant| {
+        ElementId::named_usize(
+            format!("{id}-move-{dir}"),
+            (at - start).as_micros() as usize,
+        )
     };
     let now = Instant::now();
     let still = motion::still();
@@ -217,7 +174,7 @@ pub(crate) fn version_tag(tag: &str) -> Div {
         )
 }
 
-/// Horizon's mark: two stems, their reflection below, and the horizon across in the accent.
+/// KNG Client's mark: two stems, their reflection below, and the horizon across in the accent.
 pub(crate) fn mark(size: f32, t: &Theme) -> Div {
     let u = size / 16.;
     let stem = |x: f32, y: f32, color: Hsla| {
@@ -414,6 +371,28 @@ pub(crate) fn copied_message(text: &str) -> String {
     trf("Copied {text}…", &[("text", &text[..cut])])
 }
 
+/// Bytes of a copied single line shown whole in a confirmation toast; a longer line is cut
+/// to a preview of at most this many bytes.
+const COPY_PREVIEW_BYTES: usize = 80;
+
+/// What copying `text` says in the toast: short single-line text whole, as before; a long
+/// single line as a short preview cut on a char boundary; multi-line text by its line count.
+/// Only the wording is shortened — the caller still copies the full text.
+pub(crate) fn copied_message(text: &str) -> String {
+    let lines = text.lines().count();
+    if lines > 1 {
+        return trf("Copied {count} lines", &[("count", &lines.to_string())]);
+    }
+    if text.len() <= COPY_PREVIEW_BYTES {
+        return trf("Copied {text}", &[("text", text)]);
+    }
+    let mut cut = COPY_PREVIEW_BYTES;
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    trf("Copied {text}…", &[("text", &text[..cut])])
+}
+
 /// Copies to the clipboard, or into `HORIZON_LAUNCHER_CLIPBOARD` when a test run sets it
 /// (`horizon_launcher::desktop_seams`), without raising a toast. Use this when the button itself
 /// shows confirmation.
@@ -532,6 +511,16 @@ fn sync_windows_clipboard_image(bytes: &[u8], format: gpui::ImageFormat) {
             }
         }
     }
+}
+
+/// Copies to the clipboard, or into `HORIZON_LAUNCHER_CLIPBOARD` when a test run sets it
+/// (`horizon_launcher::desktop_seams`).
+pub(crate) fn copy_to_clipboard(cx: &mut App, item: gpui::ClipboardItem) {
+    match item.text() {
+        Some(text) => glass_toast::say(copied_message(&text)),
+        None => glass_toast::say(tr("Copied the picture")),
+    }
+    copy_to_clipboard_quietly(cx, item);
 }
 
 /// GPUI's Wayland clipboard sends the last key press's serial, which a compositor ignores
@@ -1138,7 +1127,7 @@ pub(crate) fn short(path: &std::path::Path) -> String {
 /// address and the system's error code; any other error stays as it is.
 pub(crate) fn download_error(error: &str) -> String {
     if error.starts_with("No connection") {
-        tr("Horizon couldn't reach the internet. Check your connection, then try again.")
+        tr("KNG Client couldn't reach the internet. Check your connection, then try again.")
             .to_string()
     } else {
         error.to_string()
@@ -1208,13 +1197,6 @@ pub(crate) fn progress_bar(fraction: Option<(f32, f32)>, t: &Theme) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_lock::poison_lock;
-
-    #[test]
-    fn a_notices_copy_button_id_follows_its_text() {
-        assert_eq!(notice_copy_id("boom"), notice_copy_id("boom"));
-        assert_ne!(notice_copy_id("boom"), notice_copy_id("other boom"));
-    }
 
     #[test]
     fn short_copied_text_is_shown_whole() {
@@ -1241,12 +1223,27 @@ mod tests {
         );
     }
 
+    /// Poisons `lock` with a scoped thread that panics holding it, as a panicking launcher thread would.
+    fn poison_lock<T: Send>(lock: &std::sync::Mutex<T>) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            std::thread::scope(|scope| {
+                let thread = scope.spawn(|| {
+                    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    panic!("deliberately poisoned lock");
+                });
+                let _ = thread.join();
+            });
+        }));
+        assert!(lock.lock().is_err(), "the lock is poisoned");
+    }
+
     #[test]
     fn a_poisoned_hover_state_recovers() {
         let id: SharedString = "poisoned-hover-probe".into();
         let other: SharedString = "not-hovered".into();
         let hover = std::sync::Mutex::new(HoverState {
-            on: Some(id.clone()),
+            on: Some((id.clone(), Instant::now())),
+            off: None,
         });
         assert!(hover_is_in(&hover, &id));
         poison_lock(&hover);

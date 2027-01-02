@@ -3,6 +3,8 @@ use super::*;
 pub(super) fn native_permission(trust: bool) -> Result<(), String> {
     if trust {
         backend::Settings::load().allow_native_mods()?;
+        // This invocation's explicit trust, bound to the mods it builds as they stand.
+        native_mods::trust_native_code();
     }
     native_mods::require_consent().map_err(String::from)
 }
@@ -17,7 +19,7 @@ pub(super) fn github_native(
     approved: &[String],
 ) -> Result<(), String> {
     if java {
-        return Err("Native mods from GitHub are for Horizon instances.".into());
+        return Err("Native mods from GitHub are for KNG Client instances.".into());
     }
     println!("{}", found.label());
     println!("Source, to read: {}", found.source_url());

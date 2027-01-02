@@ -160,32 +160,25 @@ pub fn became(key: &str, on: bool, motion: tokens::Motion) -> f32 {
     since.map_or(1., |since| played(since, motion))
 }
 
-/// How far `key` is towards `on`, 0 (off) to 1 (on), eased over `motion`. A change partway
-/// turns back from wherever it had got to, so a quick hover and leave eases back out of the
-/// little it showed instead of jumping. One seen for the first time starts at 0, so something
-/// shown on its first frame comes in. Call it on every frame the thing is drawn.
-pub fn toward(key: &str, on: bool, motion: tokens::Motion) -> f32 {
-    eased_toward(key, on, motion, false)
-}
-
-/// [`toward`] for a state that is simply there when first drawn (a switch already on, a row
-/// scrolled into view): only a change from then on eases.
-pub fn settle(key: &str, on: bool, motion: tokens::Motion) -> f32 {
-    eased_toward(key, on, motion, true)
-}
-
-fn eased_toward(key: &str, on: bool, motion: tokens::Motion, there: bool) -> f32 {
-    if still() {
-        // Drawn where it ends, and noted there: motion coming back on starts from here.
-        TOWARD.with_borrow_mut(|states| {
-            let goal = if on { 1. } else { 0. };
-            if on || there {
-                states.insert(key.to_owned(), (on, goal, ago(Instant::now(), motion)));
-            } else {
-                states.remove(key);
-            }
-        });
-        return if on { 1. } else { 0. };
+/// A switch's knob at `left` px when off and `left + travel` when on, sliding there when the
+/// switch `id` changed in the last 200 ms. `id` must be this switch's own: the slide is tracked
+/// by id alone, so switches sharing an id slide for each other's changes.
+pub fn knob(id: &str, on: bool, knob: Div, left: f32, travel: f32) -> AnyElement {
+    let at = move |p: f32| left + travel * if on { p } else { 1. - p };
+    match slide(id, on, Instant::now()) {
+        Some(since) => {
+            // Each slide gets its own animation id, from when it started, so it plays once.
+            static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+            let start = *START.get_or_init(Instant::now);
+            let key = since.saturating_duration_since(start).as_micros() as usize;
+            knob.with_animation(
+                ElementId::named_usize(format!("{id}-knob"), key),
+                eased(SLIDE),
+                move |d, p| d.left(px(at(p))),
+            )
+            .into_any_element()
+        }
+        None => knob.left(px(at(1.))).into_any_element(),
     }
     let (value, moving) =
         TOWARD.with_borrow_mut(|states| toward_in(states, key, on, motion, there, Instant::now()));
@@ -467,5 +460,28 @@ mod tests {
         let back = at(&mut states, false, PAGE.ms / 3 + PAGE.ms / 2);
         assert!(back < got && back > 0., "{back}");
         assert_eq!(at(&mut states, false, PAGE.ms / 3 + PAGE.ms + 1), 0.);
+    }
+
+    #[test]
+    fn switches_in_a_list_slide_apart_from_each_other() {
+        let t0 = Instant::now();
+        // A list drawn top to bottom, on, on and off: nothing has changed, so no knob slides.
+        assert_eq!(slide("test-list-a", true, t0), None);
+        assert_eq!(slide("test-list-b", true, t0), None);
+        assert_eq!(slide("test-list-c", false, t0), None);
+        // The middle switch turns off: only its knob slides, and the switches drawn after it
+        // in the same and later frames stay where they are.
+        let flip = t0 + Duration::from_millis(100);
+        assert_eq!(slide("test-list-a", true, flip), None);
+        assert_eq!(slide("test-list-b", false, flip), Some(flip));
+        assert_eq!(slide("test-list-c", false, flip), None);
+        assert_eq!(
+            slide("test-list-a", true, flip + Duration::from_millis(50)),
+            None
+        );
+        assert_eq!(
+            slide("test-list-c", false, flip + Duration::from_millis(50)),
+            None
+        );
     }
 }

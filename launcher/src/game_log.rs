@@ -501,10 +501,8 @@ fn agent(url: &str) -> Result<ureq::Agent, String> {
 
 /// Uploads `text` (already [`private`]) and returns its link.
 pub fn share(text: &str) -> Result<Shared, String> {
-    let body = serde_json::json!({ "content": fit(text), "source": "Horizon launcher" });
-    let url = format!("{}/log", api());
-    let answer: serde_json::Value = agent(&url)?
-        .post(&url)
+    let body = serde_json::json!({ "content": fit(text), "source": "KNG Client launcher" });
+    let answer: serde_json::Value = ureq::post(&format!("{}/log", api()))
         .send_json(body)
         .map_err(|e| format!("mclo.gs didn't take the log: {e}"))?
         .into_json()

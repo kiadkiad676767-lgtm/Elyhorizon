@@ -241,7 +241,46 @@ fn unpack_game(
         )
         .map_err(|e| e.to_string())?;
     }
-    Ok(top)
+    let target = version_dir(tag);
+    // No build copies the folder while it is replaced. The old folder is moved aside whole and
+    // back if the new one can't go in: a folder half removed (Windows stops at a held file) is
+    // never the version.
+    let replacing = version_lock(tag, true)?;
+    let aside = partial.join(REPLACED);
+    let had = match fs::rename(&target, &aside) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(format!("{}: {e}", target.display())),
+    };
+    let moved_in =
+        step("rename").and_then(|()| fs::rename(&top, &target).map_err(|e| e.to_string()));
+    if let Err(e) = moved_in {
+        if had && fs::rename(&aside, &target).is_err() {
+            // The only whole copy of the old version: kept, and named for the player.
+            let kept = staging.keep().join(REPLACED);
+            return Err(format!("{e} (the old version is in {})", kept.display()));
+        }
+        return Err(e);
+    }
+    // Publishing or marking the new folder can fail too: put the old one back whole
+    // rather than lose the only working copy with the staging folder.
+    let published = step("publish")
+        .and_then(|()| crate::run_leases::publish(&target).map_err(crate::native_mods::cache_error))
+        .and_then(|()| step("complete"))
+        .and_then(|()| fs::write(target.join(COMPLETE), "").map_err(|e| e.to_string()));
+    if let Err(e) = published {
+        let _ = fs::remove_dir_all(&target);
+        if had && fs::rename(&aside, &target).is_err() {
+            let kept = staging.keep().join(REPLACED);
+            return Err(format!("{e} (the old version is in {})", kept.display()));
+        }
+        return Err(e);
+    }
+    drop(replacing);
+    drop(staging);
+    reuse_prepared_for(tag);
+    progress(1.0);
+    Ok(())
 }
 
 /// Written before the move, so a killed picker can leave no anonymous folder.

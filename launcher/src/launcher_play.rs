@@ -23,7 +23,7 @@ impl Launcher {
         )
     }
 
-    /// The version Play starts. A Horizon instance with a missing pin has no playable build.
+    /// The version Play starts. A KNG Client instance with a missing pin has no playable build.
     pub(crate) fn selected(&self) -> Option<&String> {
         match self.selected_instance().filter(|i| i.java.is_none()) {
             Some(instance) => self.version_of(instance),
@@ -31,7 +31,7 @@ impl Launcher {
         }
     }
 
-    /// The launcher's default resolution for screens that need a Horizon build without an instance.
+    /// The launcher's default resolution for screens that need a KNG Client build without an instance.
     pub(crate) fn launcher_version(&self) -> Option<&String> {
         let version = horizon_launcher::nightly::latest_for(
             &self.installed,
@@ -242,14 +242,10 @@ impl Launcher {
         let Some((wanted, built)) = self.deferred_play_after_build.take() else {
             return;
         };
-        if let Some(i) = self
+        if self
             .selected_instance()
-            .filter(|i| i.id == wanted && i.version.as_deref() == Some(built.as_str()))
+            .is_some_and(|i| i.id == wanted && i.version.as_deref() == Some(built.as_str()))
         {
-            if !horizon_launcher::native_status::trial_current(&i.home, &built) {
-                self.native_error = Some(horizon_launcher::held_update::changed().into());
-                return;
-            }
             self.play();
         }
     }
@@ -309,17 +305,17 @@ impl Launcher {
                 .items_center()
                 .justify_center()
                 .bg(crate::glass_ui::scrim())
-                .child(crate::a11y::dialog(
-                    "build-import-card",
+                .child(
                     if t.glass {
                         crate::glass_ui::dialog_plate(horizon_theme::glass::radius::MODAL)
                     } else {
                         plate(&t)
                             .bg(t.surface)
                             .rounded(px(16.))
+                            .border_1()
+                            .border_color(t.rule)
                             .shadow_lg()
                     }
-                    .id("build-import-card")
                     .w(px(520.))
                     .p(px(28.))
                     .flex()
@@ -342,7 +338,7 @@ impl Launcher {
                                 .child(tr("Import an unsigned build?")),
                         )
                         .child(div().font_weight(FontWeight::BOLD).child(file))
-                        .child(tr("Nothing signed this program: Horizon can't check where it came from. It runs with your rights, so it can read and change your files. Import it only if you trust who built it."))
+                        .child(tr("Nothing signed this program: KNG Client can't check where it came from. It runs with your rights, so it can read and change your files. Import it only if you trust who built it."))
                         .child(
                             div()
                                 .flex()
@@ -376,8 +372,7 @@ impl Launcher {
                                     })),
                                 ),
                         ),
-                    tr("Import an unsigned build?"),
-                )),
+                ),
         )
     }
 
@@ -524,10 +519,9 @@ impl Launcher {
     }
 
     pub(crate) fn play(&mut self) {
-        if self.picker.builds.busy() || self.pending_build_import.is_some() {
+        if self.pending_build_import.is_some() {
             return;
         }
-        self.reconcile_accounts();
         self.deferred_play_after_build = None;
         let id = self
             .selected_instance()
@@ -540,8 +534,8 @@ impl Launcher {
             }
         };
         if instance.java.is_some() {
-            // Mojang's game: no Horizon version or preparation, only no game in its way.
-            // It joins a server; a friend's code and opening a world are Horizon's.
+            // Mojang's game: no KNG Client version or preparation, only no game already running.
+            // It joins a server; a friend's code and opening a world are KNG Client's.
             self.joining = None;
             let server = self
                 .quick_play
@@ -584,13 +578,6 @@ impl Launcher {
     /// the command arrives.
     pub(crate) fn start_java(&mut self, instance: instances::Instance, server: Option<String>) {
         if self.pending_build_import.is_some() {
-            return;
-        }
-        if self.plays_in(&instance.home) {
-            self.client_error = Some(folder_in_use());
-            return;
-        }
-        if !self.put_game_behind() {
             return;
         }
         self.client_error = None;
@@ -683,15 +670,11 @@ impl Launcher {
     pub(crate) fn can_start(&self, tag: &str) -> bool {
         self.settings.instance_versions_migrated
             && self.pending_build_import.is_none()
-            && starts_now(
-                backend::is_prepared(tag),
-                self.preparing,
-                self.selected_game_busy(),
-            )
+            && starts_now(backend::is_prepared(tag), self.preparing, running)
     }
 
     /// Whether the selected instance's version can start now, from a shortcut (a server's Join,
-    /// a world's Play, a friend's code): Horizon's only, never a Java instance.
+    /// a world's Play, a friend's code): KNG Client's only, never a Java instance.
     pub(crate) fn can_start_selected(&self) -> bool {
         self.selected_instance().is_none_or(|i| i.java.is_none())
             && self.selected().is_some_and(|tag| self.can_start(tag))
@@ -765,12 +748,10 @@ impl Launcher {
         true
     }
 
-    /// Stops the game in front on user request.
+    /// Stops the running game process on user request.
     pub(crate) fn stop_client(&mut self) {
         if let Some(client) = &self.client {
             self.client_stop_pressed = true;
-            #[cfg(target_os = "android")]
-            horizon_launcher::android::stop_game();
             client.kill();
         }
     }
@@ -866,18 +847,14 @@ impl Launcher {
         let auto_enabled = self.settings.auto_updates_mods();
         let pack = self.starting_pack.clone();
         std::thread::spawn(move || {
-            // One step at a time, on stderr and in the window, each timed. `steps` also holds
-            // main's stderr timers (#23001), so a step ends here with its done line as its
-            // timer did, before the untimed-by-`steps` index sync below.
-            let mut steps = play_step::Steps::new(&tx);
-            let mut found = horizon_launcher::backend::PlayFound::default();
-            steps.say(
-                "assets",
+            // One step at a time, timed on stderr and shown in the window.
+            let step = play_step::begin(
+                &tx,
                 "checking the game's assets",
                 tr("Checking the game's assets…").into(),
             );
             backend::complete_assets(&tag);
-            steps.end();
+            step.done();
             // The game folder this start uses gets the index the launcher verified last, found as the start finds
             // it (`handle_game_session`), not by the window's list.
             let home_result = match (&pack, launched.as_deref()) {
@@ -900,8 +877,8 @@ impl Launcher {
                 }
             }
             if let Some(auto) = auto {
-                steps.say(
-                    "registry",
+                let step = play_step::begin(
+                    &tx,
                     "updating registry mods",
                     tr("Updating registry mods…").into(),
                 );
@@ -915,28 +892,26 @@ impl Launcher {
                         play_step::say(&tx, &format!("updating {project}"), shown);
                     }
                 };
-                let (lines, after_exit) =
-                    mods_page::auto_update_at_play(&auto, auto_enabled, &progress);
-                found.registry_after_exit = after_exit;
+                let lines = mods_page::auto_update(&[auto], auto_enabled, &progress);
                 let updated = !lines.is_empty();
                 if updated {
                     let _ = mods_tx.send(mods_page::Event::AutoUpdated(lines));
                 }
-                steps.end_with(if updated { "updated" } else { "up to date" });
+                step.done_with(if updated { "updated" } else { "up to date" });
             }
-            steps.say(
-                "sign_in",
+            let step = play_step::begin(
+                &tx,
                 "reading the sign-in",
                 tr("Reading the sign-in…").into(),
             );
             let session = if horizon_launcher::developer_offline::enabled(&tag) {
-                steps.end_with("offline");
+                step.done_with("offline");
                 Ok(None)
             } else {
                 let result = account::session_for_game(&backend::game_home()).map(Some);
                 match &result {
-                    Ok(_) => steps.end(),
-                    Err(refused) => steps.fail(if refused.keyring.is_some() {
+                    Ok(_) => step.done(),
+                    Err(refused) => step.failed(if refused.keyring.is_some() {
                         backend::PlayStepFailure::Keyring
                     } else {
                         backend::PlayStepFailure::Account
@@ -944,49 +919,8 @@ impl Launcher {
                 }
                 result
             };
-            let prepared = developer_play::command(plan, session, &mut found).and_then(|ready| {
-                let developer_play::Ready {
-                    cmd,
-                    launch,
-                    profile,
-                    run,
-                } = ready;
-                let prepared = jar_launch::prepare(cmd, profile, &launch, &stop, &tx, &mut steps);
-                prepared.map(|cmd| (cmd, run))
-            });
-            // The run folder (on Windows a copy of the version, seconds under a virus scanner)
-            // and the process, here rather than in the window, which stayed frozen (#17333).
-            let (run, started) = match prepared {
-                Ok((cmd, run)) => {
-                    steps.say(
-                        "spawn",
-                        "starting the game",
-                        tr("Starting the game…").into(),
-                    );
-                    let started = backend::start_game(cmd, &stop, &tx);
-                    match &started {
-                        Ok(_) => steps.end(),
-                        Err(_) if stop.load(Ordering::Relaxed) => steps.end_with("stopped"),
-                        Err(_) => steps.fail(backend::PlayStepFailure::Failed),
-                    }
-                    (run, started)
-                }
-                Err(e) => {
-                    steps.end();
-                    (None, Err(e))
-                }
-            };
-            backend::hand_over(started, |started| {
-                found.sent = Instant::now();
-                play_step::send_now(
-                    &tx,
-                    Msg::JarClient {
-                        run,
-                        started: Box::new(started),
-                        found: Box::new(found),
-                    },
-                )
-            });
+            play_step::say(&tx, "starting the game", tr("Starting the game…").into());
+            let _ = tx.send(Msg::Session(session));
         });
     }
 
@@ -1227,7 +1161,7 @@ impl Launcher {
                 let _ = tx.send(Msg::AccountRemoved(
                     uuid,
                     generation,
-                    Ok(Accounts::load().has_owner(account::store())),
+                    Ok(Accounts::load().can_play(account::store())),
                 ));
             }
         });
@@ -1240,12 +1174,20 @@ impl Launcher {
 
     pub(crate) fn re_sign_in(&mut self, uuid: &str) {
         if let Some(account) = self.accounts.find(uuid).cloned() {
-            self.begin_sign_in(Some(account));
+            if account.is_ely() {
+                self.cancel_sign_in();
+                self.sign_in_target = Some(account);
+                self.page = Page::Settings;
+                self.submit_ely();
+            } else {
+                self.begin_sign_in(Some(account));
+            }
         }
     }
 
     pub(crate) fn begin_sign_in(&mut self, target: Option<account::Account>) {
         self.cancel_sign_in();
+        self.ely.active = false;
         // The code page offers a private window: find the default browser meanwhile.
         std::thread::spawn(|| {
             horizon_launcher::private_window::detected();

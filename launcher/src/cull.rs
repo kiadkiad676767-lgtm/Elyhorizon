@@ -496,14 +496,12 @@ mod tests {
                             .h(px(96.))
                     },
                 );
-                crate::pad_nav::viewport_scope(
-                    div()
-                        .id("viewport")
-                        .size_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll)
-                        .child(rows),
-                )
+                div()
+                    .id("viewport")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(rows)
             }
         }
 

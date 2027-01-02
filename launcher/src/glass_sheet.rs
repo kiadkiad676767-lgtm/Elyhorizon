@@ -32,7 +32,7 @@ impl SheetTab {
     ];
 
     /// The sections `instance` has something to set in: the Launch section is for a Java instance
-    /// (Horizon's own edition runs without Java).
+    /// (KNG Client's own edition runs without Java).
     fn shown(instance: &Instance) -> impl Iterator<Item = SheetTab> + '_ {
         SheetTab::ALL
             .into_iter()
@@ -112,8 +112,8 @@ struct Draft {
     icon: Option<Icon>,
     /// A picture chosen, or the saved one removed.
     picture: bool,
-    /// The Horizon pin, ignored while playing Java.
-    pin: Option<String>,
+    /// KNG Client's version and builds, for an instance that plays Horizon.
+    horizon: Option<(Option<String>, Channel)>,
     plays: Plays,
     /// A Java instance's arguments and window size.
     java: (String, (String, String)),
@@ -257,7 +257,7 @@ impl Launcher {
             cx.notify();
         });
         let what = match kind {
-            NewKind::Horizon => tr("Horizon"),
+            NewKind::Horizon => tr("KNG Client"),
             NewKind::Vanilla => tr("Vanilla"),
             NewKind::Modded => tr("Modded"),
         };
@@ -862,7 +862,7 @@ impl Launcher {
         )
     }
 
-    /// General's danger zone: delete the instance (to the Trash), asked once more. Horizon's own
+    /// General's danger zone: delete the instance (to the Trash), asked once more. KNG Client's own
     /// instance, the game's home, has none.
     fn sheet_danger(&mut self, editing: &Instance, cx: &mut Context<Self>) -> Option<Div> {
         let delete = self.delete_button(editing, cx)?;

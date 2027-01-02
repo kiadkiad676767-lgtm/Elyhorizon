@@ -90,7 +90,7 @@ buttons) are part of the same kit: [ui-kit.md](ui-kit.md) says how to ask for on
 
 ## Crates
 
-Game workspace (root `Cargo.toml`); `launcher/` and `crates/horizon-telemetry-server` are separate workspaces.
+Game workspace (root `Cargo.toml`); `launcher/`, `kng-launcher/`, and `crates/horizon-telemetry-server` are separate workspaces.
 
 | Crate | Owns |
 |---|---|
@@ -174,6 +174,7 @@ Game workspace (root `Cargo.toml`); `launcher/` and `crates/horizon-telemetry-se
 | `horizon-mod-api-gen-tests` | Generated mod API dispatch contract tests (package in `crates/horizon-mod-api-gen/dispatch-tests`) |
 | `horizon-mod-wasm-wire-loopback` | Loopback tests of the generated wasm wire proxies and service without wasm; one module per `tests/wire_loopback/` file |
 | `launcher/` | GPUI launcher: `main.rs` (UI), `backend.rs` (installs, updates), `cli.rs`, `mcp.rs`, `*_page.rs` |
+| `kng-launcher/` | Standalone King Client launcher using the uploaded native Slint UI; checks this repository's `kng-client-v*` releases, verifies `SHA256SUMS`, installs and launches the platform client executable. Minecraft resource preparation and Microsoft account sign-in are not connected yet. |
 
 Other top-level folders: `tools/` (harnesses and dev scripts), `tests/` (Python unit tests: `python3 -m unittest discover -s tests`), `mods/horizon/src/test/java/dev/horizonlab/parity/` (Java oracles), `docs/`, `.github/workflows/`. The [website](https://playhorizon.dev) lives in [horizon-site](https://github.com/horizon-rust/horizon-site) and reads the API reference from `docs/api/` on main.
 

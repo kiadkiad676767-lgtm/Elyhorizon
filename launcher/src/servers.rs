@@ -3,7 +3,7 @@
 //! `start`, `stop`, `config set`, `backup`, `restore`, `update`, `service`, and the control API the running
 //! supervisor serves on 127.0.0.1 for the live status, the log and console commands.
 //!
-//! The programs come from an installed Horizon version, laid out as `install.sh` lays them out
+//! The programs come from an installed KNG Client version, laid out as `install.sh` lays them out
 //! (`server-runtime/releases/<tag>`, `current`, `game-files/`), so `horizon-server update` and its
 //! rollback work on them unchanged. The game files are the player's own, copied from the version the
 //! launcher prepared: nothing of Mojang's is downloaded or shipped.
@@ -240,7 +240,7 @@ pub fn new_folder(name: &str) -> PathBuf {
     dir
 }
 
-// ----- The programs: an installed Horizon version, laid out as install.sh does ---------------------
+// ----- The programs: an installed KNG Client version, laid out as install.sh does ---------------------
 
 pub fn runtime_root() -> PathBuf {
     backend::data_dir().join(RUNTIME)
@@ -256,7 +256,7 @@ const SERVICE_PREFIX: &str = "horizon-server-";
 #[cfg(target_os = "macos")]
 const LAUNCHD_PREFIX: &str = "dev.horizon.server.";
 
-/// Horizon server services registered on this computer, for any server and in any scope, read
+/// KNG Client server services registered on this computer, for any server and in any scope, read
 /// from the system's own registrations (no server program is run). An unreadable one is an error.
 pub(crate) fn registered_services() -> Result<Vec<String>, String> {
     #[cfg(windows)]
@@ -394,7 +394,7 @@ impl RuntimeLinks {
         let mut links = Self::default();
         let refused = |link: &Path| {
             format!(
-                "{} is a link Horizon did not make; remove it, or set the servers up again, before moving data",
+                "{} is a link KNG Client did not make; remove it, or set the servers up again, before moving data",
                 link.display()
             )
         };
@@ -565,15 +565,84 @@ pub use runtime_setup::{can_host, game_files, game_files_ready, set_up, set_up_i
 #[cfg(test)]
 pub(crate) use runtime_setup::{game_files_ready_in, set_up_from_versions};
 
-/// A sibling staging path that keeps the whole folder name: `26.3.copying`, not
-/// `26.copying`, which `with_extension` makes of a dotted version name and
-/// which another version would then share.
-fn staging(path: &Path, suffix: &str) -> PathBuf {
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    path.with_file_name(format!("{name}.{suffix}"))
+/// Whether the servers' game files are there.
+pub fn game_files_ready() -> bool {
+    game_files(&runtime_root(), "26.3")
+        .join("horizon-resources.json")
+        .is_file()
+}
+
+/// Whether an installed version can host: it ships `horizon-server` and is prepared.
+pub fn can_host(tag: &str) -> Result<(), String> {
+    if !backend::version_dir(tag).join(PROGRAM).is_file() {
+        return Err(format!(
+            "KNG Client {tag} has no server program. Install a newer version on the Versions page."
+        ));
+    }
+    if !backend::check_prepared(tag) {
+        return Err(format!(
+            "KNG Client {tag} isn't prepared yet: press Prepare on the Play page (it uses your own Minecraft {})",
+            backend::game_version(tag)
+        ));
+    }
+    Ok(())
+}
+
+/// Sets up the servers' programs from the installed version `tag` (if none are yet) and copies its
+/// prepared game files for them. Safe to run again: it only refreshes the game files.
+pub fn set_up(tag: &str) -> Result<(), String> {
+    can_host(tag)?;
+    // The data generator's reports the game reads at run time, as Play checks them.
+    backend::need_prepared(tag)?;
+    set_up_in(
+        &runtime_root(),
+        &backend::version_dir(tag),
+        tag,
+        &backend::game_version(tag),
+    )
+}
+
+/// [`set_up`] with its folders given (for tests).
+pub fn set_up_in(root: &Path, version: &Path, tag: &str, game_version: &str) -> Result<(), String> {
+    let releases = root.join("releases");
+    fs::create_dir_all(&releases).map_err(|e| format!("{}: {e}", releases.display()))?;
+    let release = releases.join(tag);
+    if !root.join("current").exists() {
+        if !release.join(PROGRAM).is_file() {
+            let scratch = releases.join(format!(".{tag}.copying"));
+            let _ = fs::remove_dir_all(&scratch);
+            copy_release(version, &scratch).map_err(|e| format!("copying {tag}: {e}"))?;
+            let _ = fs::remove_dir_all(&release);
+            fs::rename(&scratch, &release).map_err(|e| e.to_string())?;
+        }
+        let local = release.join(".local");
+        fs::create_dir_all(&local).map_err(|e| e.to_string())?;
+        let link = local.join("horizon-client");
+        if link.symlink_metadata().is_err() {
+            fs::create_dir_all(root.join("game-files/horizon-client"))
+                .map_err(|e| e.to_string())?;
+            point(&link, &root.join("game-files/horizon-client")).map_err(|e| e.to_string())?;
+        }
+        point(&root.join("current"), &release).map_err(|e| e.to_string())?;
+    }
+    // The game leases the folder it is started from and opens its completion marker there. A copy
+    // of a release is an installation, as install.sh lays one out, so it needs the marker too.
+    let running = fs::canonicalize(root.join("current")).unwrap_or(release);
+    complete(&running)?;
+    // The game files: a copy (preparing again rewrites files in place), swapped in whole.
+    let from = version.join(".local/horizon-client").join(game_version);
+    let to = game_files(root, game_version);
+    let fresh = to.with_extension("copying");
+    let _ = fs::remove_dir_all(&fresh);
+    copy_dir(&from, &fresh).map_err(|e| format!("copying the game files: {e}"))?;
+    let old = to.with_extension("old");
+    let _ = fs::remove_dir_all(&old);
+    if to.exists() {
+        fs::rename(&to, &old).map_err(|e| e.to_string())?;
+    }
+    fs::rename(&fresh, &to).map_err(|e| e.to_string())?;
+    let _ = fs::remove_dir_all(&old);
+    Ok(())
 }
 
 /// The completion marker the game opens in the folder it runs from: an empty ordinary file, as the
@@ -1051,6 +1120,33 @@ fn create_ports_with(taken: &[u16], bindable: impl Fn(u16) -> bool) -> (u16, u16
     (port, pick(8130, &taken))
 }
 
+/// The game and panel ports for a new server: distinct — the panel pick
+/// counts the just-chosen game port as taken (a panel scan that reaches it
+/// must not select it: `free_port` only probes by binding and dropping).
+fn create_ports(taken: &[u16]) -> (u16, u16) {
+    create_ports_with(taken, |p| {
+        let bind =
+            if cfg!(test) || std::env::var_os("HORIZON_TEST_LOOPBACK").is_some_and(|v| v == "1") {
+                "127.0.0.1"
+            } else {
+                "0.0.0.0"
+            };
+        std::net::TcpListener::bind((bind, p)).is_ok()
+    })
+}
+
+fn create_ports_with(taken: &[u16], bindable: impl Fn(u16) -> bool) -> (u16, u16) {
+    let pick = |from: u16, taken: &[u16]| {
+        (from..u16::MAX)
+            .find(|p| !taken.contains(p) && bindable(*p))
+            .unwrap_or(from)
+    };
+    let port = pick(25565, taken);
+    let mut taken = taken.to_vec();
+    taken.push(port);
+    (port, pick(8130, &taken))
+}
+
 /// The ports the launcher's other servers use: their game port and their web panel.
 fn ports_taken() -> Vec<u16> {
     let mut out = Vec::new();
@@ -1144,10 +1240,19 @@ pub fn create(spec: &NewServer, tag: Option<&str>, log: &dyn Fn(String)) -> Resu
     }
     if program().is_none() || !game_files_ready() {
         let tag = tag.ok_or_else(|| {
-            Problem::plain("Install a Horizon version first (Versions page), then prepare it.")
+            Problem::plain("Install a KNG Client version first (Versions page), then prepare it.")
         })?;
-        log(format!("Setting up the server programs from Horizon {tag}"));
-        set_up(tag)?;
+        log(format!("Setting up the server programs from KNG Client {tag}"));
+        set_up(tag).map_err(|e| {
+            if e.contains("prepared") {
+                Problem {
+                    message: e,
+                    fix: Some(Fix::Prepare),
+                }
+            } else {
+                Problem::plain(e)
+            }
+        })?;
     }
     let name = if spec.name.trim().is_empty() {
         "My server".to_string()

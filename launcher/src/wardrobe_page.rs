@@ -161,7 +161,7 @@ fn plain() -> Texture {
     }
 }
 
-/// Horizon's stand-in player, the website shop's own (`standInSkin` in horizon-site's
+/// KNG Client's stand-in player, the website shop's own (`standInSkin` in horizon-site's
 /// `components/shop/model.ts`): original art painted from rows, not Mojang's. The Shop dresses it
 /// when the account has no skin the preview can read, so its pictures match the website's.
 fn stand_in() -> Texture {
@@ -1216,7 +1216,7 @@ impl Launcher {
             .is_some_and(|me| me.owned.is_empty());
         let header = page_header(
             "Wardrobe",
-            "What you wear in every Horizon world and server. Changes reach other players the next \
+            "What you wear in every KNG Client world and server. Changes reach other players the next \
              time they see you.",
             &t,
         );
@@ -1353,8 +1353,8 @@ impl Launcher {
                 .get_or_bake(id, hash, scale, || Self::wardrobe_mark(i, scale))
                 .clone()
         });
-        // As the game draws it: Horizon's mark before the name (unless the game's "Show me as a
-        // Horizon player" is off), the style's badge after it.
+        // As the game draws it: KNG Client's mark before the name (unless the game's "Show me as a
+        // KNG Client player" is off), the style's badge after it.
         let horizon = prefs::listed(&backend::game_home()).then(|| {
             let scale = self.scale;
             self.wardrobe_marks
@@ -1825,7 +1825,7 @@ impl Launcher {
                     "wardrobe-others",
                     hidden,
                     "Hide other players' cosmetics",
-                    "Others look like plain players to you. Also in the game's Horizon settings.",
+                    "Others look like plain players to you. Also in the game's KNG Client settings.",
                 )
                 .on_click(save(Prefs {
                     others: Some(if hidden {
@@ -1841,7 +1841,7 @@ impl Launcher {
                     "wardrobe-hide-fx",
                     prefs.hide_fx,
                     "Hide other players' trails and auras",
-                    "Off by default. Also in the game's Horizon settings.",
+                    "Off by default. Also in the game's KNG Client settings.",
                 )
                 .on_click(save(Prefs {
                     hide_fx: !prefs.hide_fx,

@@ -4,8 +4,7 @@ use super::*;
 impl Launcher {
     pub(crate) fn play_page(&mut self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
-        self.refresh_suggestion();
-        // A Java instance plays Mojang's game: no Horizon version, nothing of Horizon's to prepare.
+        // A Java instance plays Mojang's game: no KNG Client version, nothing of KNG Client's to prepare.
         let java = self.selected_instance().and_then(|i| i.java.clone());
         let Some(tag) = self
             .selected()
@@ -24,7 +23,7 @@ impl Launcher {
                     Some(tag.clone()),
                 )),
                 (None, None, Load::Failed(e)) => Some((
-                    tr("Couldn't get the list of Horizon versions.").to_string(),
+                    tr("Couldn't get the list of KNG Client versions.").to_string(),
                     e.clone(),
                     None,
                 )),
@@ -92,15 +91,7 @@ impl Launcher {
                         .child(actions),
                 ),
                 None => {
-                    let mid = if self.installing.is_none()
-                        && self
-                            .selected_instance()
-                            .is_some_and(|i| i.held.on.is_some())
-                    {
-                        div()
-                    } else {
-                        centered(&waiting, &t)
-                    };
+                    let mid = centered(&waiting, &t);
                     if self.installing.is_some() {
                         crate::glass_ui::tabular(mid)
                     } else {
@@ -136,7 +127,7 @@ impl Launcher {
         let left = self.download_left();
         let steps = self.preparing.then(|| self.steps(&version, left));
 
-        // Not prepared: an owner can have Horizon download Minecraft from Mojang; without an
+        // Not prepared: an owner can have KNG Client download Minecraft from Mojang; without an
         // owner there is nothing to play, so signing in comes first.
         let first = (!prepared && !self.preparing)
             .then_some(self.owner)
@@ -150,7 +141,7 @@ impl Launcher {
                 &[("version", &version)],
             ),
             Some(true) => trf(
-                "Not prepared. Horizon can download Minecraft {version} from Mojang for your account, or use your own install.",
+                "Not prepared. KNG Client can download Minecraft {version} from Mojang for your account, or use your own install.",
                 &[("version", &version)],
             ),
             Some(false) => trf(
@@ -226,7 +217,7 @@ impl Launcher {
             || {
                 div()
                     .child(if owner {
-                        tr("None needed: Horizon downloads Minecraft from Mojang for your account.")
+                        tr("None needed: KNG Client downloads Minecraft from Mojang for your account.")
                     } else {
                         tr("Not found. Choose the folder where your launcher keeps Minecraft.")
                     })
@@ -344,7 +335,7 @@ impl Launcher {
                 .children(self.glass_build_notice(cx))
         } else {
             let hero = match &java {
-                // Its own game: the Minecraft version and the loader, never Horizon's.
+                // Its own game: the Minecraft version and the loader, never KNG Client's.
                 Some(j) => {
                     let game = match &j.loader {
                         Some(l) => format!("{version} · {} {}", l.kind.name(), l.version),
@@ -419,7 +410,7 @@ impl Launcher {
                                 // after pressing it, not below the fold (arismoko/horizon#666).
                                 .children(steps),
                         )
-                        // Notes and friends are Horizon's.
+                        // Notes and friends are KNG Client's.
                         .children(java.is_none().then(|| self.home_card(&tag, cx))),
                 )
         };
@@ -642,14 +633,14 @@ impl Launcher {
         };
         let line = match &answered {
             Ok(()) if keep => format!(
-                "Horizon launcher: graphics API notice in {}: kept",
+                "KNG Client launcher: graphics API notice in {}: kept",
                 home.display()
             ),
             Ok(()) => format!(
-                "Horizon launcher: graphics API notice in {}: the earlier setting is back",
+                "KNG Client launcher: graphics API notice in {}: the earlier setting is back",
                 home.display()
             ),
-            Err(e) => format!("Horizon launcher: graphics API notice not answered: {e}"),
+            Err(e) => format!("KNG Client launcher: graphics API notice not answered: {e}"),
         };
         eprintln!("{line}");
         crate::console_page::keep_line(&mut self.prepare_log, &mut self.log_revision, line);
@@ -657,7 +648,7 @@ impl Launcher {
         self.api_notice.replace(None);
     }
 
-    /// "Horizon crashed": the report and the logs, and where to report it.
+    /// "KNG Client crashed": the report and the logs, and where to report it.
     pub(crate) fn crash_notice(&self, crash: Crash, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let mut actions = div().flex().flex_wrap().gap(px(8.)).mt(px(8.));
@@ -736,9 +727,12 @@ impl Launcher {
                     .on_click(cx.listener(
                         move |this, _: &ClickEvent, _, cx| {
                             if let Ok(text) = std::fs::read_to_string(&report) {
-                                let text =
-                                    crate::telemetry::scrub_crash_report_for_home(&text, &home);
-                                copy_to_clipboard(cx, gpui::ClipboardItem::new_string(text));
+                                copy_to_clipboard(
+                                    cx,
+                                    gpui::ClipboardItem::new_string(
+                                        crate::telemetry::scrub_crash_report(&text),
+                                    ),
+                                );
                                 if let Some(c) = &mut this.crash {
                                     c.copied = true;
                                 }
@@ -787,7 +781,7 @@ impl Launcher {
             .child(
                 text(theme::HEADING)
                     .text_color(t.ink)
-                    .child(tr("Horizon crashed")),
+                    .child(tr("KNG Client crashed")),
             );
         if let Some((retry, _)) = retry.filter(|(r, _)| !r.automatic()) {
             body = body.child(div().text_color(t.warn).child(retry.summary()));

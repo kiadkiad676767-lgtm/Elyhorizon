@@ -218,29 +218,523 @@ impl Launcher {
                 if self.pack_log.len() > LOG_LINES {
                     self.pack_log.pop_front();
                 }
-            }
-            Msg::PackDone(result) => self.pack_done(result),
-            Msg::ImportedPacks(asked, packs) => self.packs_read(asked, packs),
-            Msg::FoundPacks(found) => {
-                self.found_scanning = false;
-                self.found_packs = found;
-            }
-            // Old versions log their session; it never reaches the window.
-            Msg::Line(_, line) if line.contains("Session ID is") => {}
-            // Of a game now behind: the log is already the next one's.
-            Msg::Line(Job::Client, _) if self.behind_lines > 0 => {}
-            Msg::Line(job, line) => self.job_line(job, line),
-            Msg::LogIncomplete(job) => self.client_log_incomplete |= job == Job::Client,
-            Msg::BehindLinesEnd => self.behind_lines = self.behind_lines.saturating_sub(1),
-            Msg::BehindExit(game, result) => self.game_behind_ended(game, result.err(), cx),
-            Msg::Exit(job, result) => {
-                // A preparation (or a build) ended: the disk may have changed under the pages.
-                backend::forget_prepared();
-                let error = result.err();
-                match job {
-                    Job::Prepare => self.prepare_exited(error),
-                    Job::Client => self.client_exited(error, cx),
-                    Job::Server => {}
+                Msg::Session(session) => self.handle_game_session(session),
+                Msg::PlayStep(step) => {
+                    if let Some(line) = self.play_step.said(self.starting_client.is_some(), step) {
+                        console_page::keep_line(
+                            &mut self.prepare_log,
+                            &mut self.log_revision,
+                            line,
+                        );
+                    }
+                }
+                Msg::JarConsent { jars, reply } => jar_launch::consent(window, jars, reply, cx),
+                Msg::JarClient { run, prepared } => {
+                    self.starting_client = None;
+                    self.starting_instance = None;
+                    let stop = self.pre_launch_stop.take();
+                    match horizon_launcher::launch::unless_stopped(*prepared, stop.as_deref()) {
+                        Ok(cmd) => {
+                            self.client_home = cmd.get_current_dir().map(|d| d.to_path_buf());
+                            match backend::spawn(Job::Client, cmd, self.tx.clone()) {
+                                Ok(r) => {
+                                    self.client = Some(r);
+                                    self.client_run = run.map(|id| (id, Instant::now()));
+                                    self.step_aside(cx);
+                                }
+                                Err(e) => {
+                                    self.client_error = Some(e);
+                                    account::discard_unread_sessions();
+                                }
+                            }
+                        }
+                        // A start that does not happen leaves no session file behind.
+                        Err(e) => {
+                            self.client_error = Some(e);
+                            account::discard_unread_sessions();
+                        }
+                    }
+                }
+                Msg::Progress(tag, p) => {
+                    self.bar = (self.bar.1, p);
+                    self.installing = Some((tag, p));
+                }
+                Msg::Installed(tag, result) => {
+                    self.installing = None;
+                    self.bar = (0., 0.);
+                    self.installed = backend::installed();
+                    let as_update = self.update_install.take_if(|t| *t == tag);
+                    let for_instance = self.instance_install.take_if(|t| *t == tag).is_some();
+                    let manual_target = self.manual_install_for.take();
+                    let stable = self.stable_install.take_if(|r| r.tag == tag);
+                    if let (Ok(()), Some(started)) = (&result, self.install_started.take()) {
+                        let name = if as_update.is_some() {
+                            "launcher.update_ms"
+                        } else {
+                            "launcher.install_ms"
+                        };
+                        self.perf.record_since(name, started);
+                    }
+                    match result {
+                        Ok(()) => {
+                            if as_update.is_some()
+                                && horizon_launcher::nightly::date_of(&tag).is_some()
+                            {
+                                if let Err(e) = backend::mark_auto_installed(&tag) {
+                                    eprintln!("Could not mark updated Nightly {tag}: {e}");
+                                }
+                            }
+                            if self.updates.horizon.as_ref().is_some_and(|r| r.tag == tag) {
+                                self.updates.horizon = None;
+                            }
+                            let before: Vec<String> = self
+                                .installed
+                                .iter()
+                                .filter(|t| **t != tag)
+                                .cloned()
+                                .collect();
+                            // Keep compatibility fields current for older launchers, including
+                            // changes saved by the command line during the download.
+                            let saved = Settings::load_for_install(&before);
+                            if self.settings_save_error.is_none()
+                                && saved
+                                    .selected
+                                    .as_ref()
+                                    .is_some_and(|s| self.installed.contains(s))
+                            {
+                                self.settings.selection_from(&saved);
+                            }
+                            // An instance's own version leaves the selection where it is, unless
+                            // an instance on the Nightly channel is pinned to it and the
+                            // selection follows the newest. Home's Stable update never moves it.
+                            let instance = (for_instance || stable.is_some()).then(|| {
+                                stable.is_none()
+                                    && horizon_launcher::instances::list().iter().any(|i| {
+                                        i.java.is_none()
+                                            && i.channel
+                                                == horizon_launcher::instances::Channel::Nightly
+                                            && i.version.as_deref() == Some(tag.as_str())
+                                    })
+                            });
+                            let saved = if let Some(target) = manual_target {
+                                match horizon_launcher::instances::finish_manual_install(
+                                    &target, &tag,
+                                ) {
+                                    Ok(()) => {
+                                        self.reload_instances();
+                                        true
+                                    }
+                                    Err(e) => {
+                                        self.install_error = Some((tag.clone(), e));
+                                        false
+                                    }
+                                }
+                            } else {
+                                self.settings.apply_install(
+                                    &tag,
+                                    &before,
+                                    &self.installed,
+                                    backend::InstallCause {
+                                        update: as_update.is_some(),
+                                        instance,
+                                    },
+                                );
+                                self.save_settings()
+                            };
+                            if saved {
+                                let tx = self.tx.clone();
+                                std::thread::spawn(move || {
+                                    let _ = tx.send(Msg::Pruned(backend::prune_old_versions(&tag)));
+                                });
+                            }
+                        }
+                        Err(e) => {
+                            // Home's Stable update already read the list again and retried
+                            // once: this build isn't offered again until the list is read
+                            // from the network, not from a kept copy.
+                            self.stable_failed = stable.or(self.stable_failed.take());
+                            self.install_error = Some((tag, e));
+                        }
+                    }
+                    self.start_next_install();
+                    // After the selection and the queued install: a build waiting for this
+                    // install sees both.
+                    self.native_look_again(None, None);
+                }
+                Msg::Removed(tag, result) => {
+                    self.removing.retain(|t| *t != tag);
+                    self.installed = backend::installed();
+                    if self.settings_save_error.is_none() {
+                        self.settings.selection_from(&Settings::load());
+                    }
+                    self.settings.keep_installed_selection(&self.installed);
+                    if let Err(e) = result {
+                        self.install_error = Some((tag, e));
+                    }
+                    self.start_next_install();
+                }
+                Msg::DiskUse(disk) => self.disk = disk,
+                Msg::Storage(result) => self.storage_arrived(result),
+                Msg::Imported(result) => {
+                    let dropped_route = self.active_build_import_route.take();
+                    let dropped = dropped_route.is_some_and(|route| route.dropped);
+                    self.importing_build = false;
+                    self.installed = backend::installed();
+                    match result {
+                        // Import already used the build for the selected instance on disk.
+                        Ok(tag) => {
+                            self.reload_instances();
+                            if dropped {
+                                self.importing.note = Some(Ok(trf(
+                                    "Imported build {version}.",
+                                    &[("version", &tag)],
+                                )));
+                            }
+                        }
+                        Err(e) if dropped => self.importing.note = Some(Err(e)),
+                        Err(e) => self.import_error = Some(e),
+                    }
+                    if let Some(route) = dropped_route.filter(|route| route.dropped) {
+                        self.build_import_origin = Some(route.origin);
+                        self.build_import_dropped = true;
+                    } else {
+                        self.clear_build_import_notice();
+                    }
+                }
+                Msg::Pruned(gone) => {
+                    if !gone.is_empty() {
+                        self.installed = backend::installed();
+                    }
+                }
+                Msg::Updates(Ok(updates)) => {
+                    self.update_error = None;
+                    self.updates = *updates;
+                    if self.settings.auto_install() {
+                        self.install_update();
+                    }
+                    if let Some(release) = self.updates.launcher.clone() {
+                        self.update_launcher(release);
+                    }
+                }
+                Msg::Updates(Err(e)) => self.update_error = Some(e),
+                Msg::NativeRegistryConsent(inventory, reply) => {
+                    native_registry_consent::show(window, inventory, reply, cx)
+                }
+                Msg::NativeProgress(step, progress) => {
+                    if !self.native_stopping {
+                        self.native_step = Some(step);
+                        self.native_progress = Some(progress);
+                    }
+                }
+                Msg::Native(result) => {
+                    // The last step of a build that worked says how it went.
+                    let stopping = std::mem::take(&mut self.native_stopping);
+                    let last = self.native_step.take().filter(|_| !stopping);
+                    self.native_progress = None;
+                    self.first_build = None;
+                    // Build and play: the game starts once the build worked, and only for the
+                    // instance it was pressed for, still on the build just made (another may
+                    // have been picked, or its version changed, meanwhile).
+                    let wanted = self.play_after_build.take();
+                    let built = result.as_ref().ok().cloned();
+                    let cancelled = matches!(&result, Err(native_mods::Failed::Other(error)) if error == native_mods::CANCELLED);
+                    self.native_done = match (&result, cancelled) {
+                        (Ok(_), _) => last,
+                        (Err(_), true) => Some(tr(native_mods::CANCELLED).into()),
+                        (Err(_), false) => None,
+                    };
+                    self.installed = backend::installed();
+                    self.reload_instances();
+                    // A build attempt ended: an open panel reads the log it left.
+                    self.native_log.stale = true;
+                    // No permission: the question is the answer, not the refusal's words —
+                    // but only for the build's own instance, still selected, and only for
+                    // mods that can be read. Another instance selected meanwhile keeps the
+                    // refusal's words (its own build asks when it is asked), and a mod that
+                    // cannot be read is reported for repair instead of asked about: no
+                    // consent can be recorded for it, so asking would loop.
+                    let failed_home = self.native_for.as_ref().and_then(|id| {
+                        instances::list()
+                            .into_iter()
+                            .find(|i| &i.id == id)
+                            .map(|i| i.home)
+                    });
+                    let still_selected = self.native_for.is_some()
+                        && self
+                            .selected_instance()
+                            .is_some_and(|i| Some(&i.id) == self.native_for.as_ref());
+                    let mut no_consent = false;
+                    if still_selected {
+                        if let Some(home) = &failed_home {
+                            let unreadable = native_status::unreadable_enabled(home);
+                            let refused: Option<Vec<String>> = match &result {
+                                Err(native_mods::Failed::NoConsent) => Some(
+                                    native_status::enabled(home)
+                                        .into_iter()
+                                        .map(|(id, _, _)| id)
+                                        .collect(),
+                                ),
+                                Err(native_mods::Failed::Unconsented(ids)) => Some(ids.clone()),
+                                _ => None,
+                            };
+                            if let Some(refused) = refused {
+                                let named: Vec<String> = refused
+                                    .iter()
+                                    .filter(|id| !unreadable.contains(id))
+                                    .cloned()
+                                    .collect();
+                                if !named.is_empty() {
+                                    self.native_consent_build = None;
+                                    self.pending_consent =
+                                        Some(PendingConsent::Build(named, home.clone()));
+                                    no_consent = true;
+                                } else if !unreadable.is_empty() {
+                                    let error = trf(
+                                        "These native mods can't be read, so they can't be \
+                                         allowed: {mods}. Remove or reinstall them, then \
+                                         build again.",
+                                        &[("mods", &unreadable.join(", "))],
+                                    )
+                                    .to_string();
+                                    self.native_log_preflight(&error);
+                                    self.native_error = Some(error);
+                                    no_consent = true;
+                                }
+                            }
+                        }
+                    }
+                    if let (Err(e), false) = (result, cancelled || no_consent) {
+                        if let native_mods::Failed::Worlds(stake) = &e {
+                            self.keep_stop(stake);
+                        }
+                        if let native_mods::Failed::Mods { left, .. } = &e {
+                            self.native_failed_mods = left.iter().map(|l| l.id.clone()).collect();
+                        }
+                        // Read against the mods this build was given, not the instance now
+                        // selected.
+                        let built = std::mem::take(&mut self.native_built_mods);
+                        self.native_failed(e.said(native_mods::Caller::Window), &built);
+                    }
+                    let play_now = wanted.is_some()
+                        && built.is_some()
+                        && self
+                            .selected_instance()
+                            .is_some_and(|i| Some(&i.id) == wanted.as_ref() && i.version == built);
+                    if play_now {
+                        if self.pending_build_import.is_some() {
+                            self.deferred_play_after_build = wanted.zip(built);
+                        } else {
+                            self.play();
+                        }
+                    }
+                }
+                Msg::LauncherProgress(p) => {
+                    if let SelfUpdate::Downloading(_, f) = &mut self.self_update {
+                        *f = p;
+                    }
+                }
+                Msg::LauncherUpdated(result) => {
+                    let version = match &self.self_update {
+                        SelfUpdate::Downloading(v, _) => v.clone(),
+                        _ => String::new(),
+                    };
+                    self.self_update = match result {
+                        Ok(staged) => {
+                            horizon_launcher::update_handoff::set_pending(staged);
+                            SelfUpdate::Ready(version)
+                        }
+                        Err(e) => SelfUpdate::Failed(e),
+                    };
+                    self.follow_min_launcher(cx);
+                }
+                Msg::PackLine(line) => {
+                    self.pack_log.push_back(line);
+                    if self.pack_log.len() > LOG_LINES {
+                        self.pack_log.pop_front();
+                    }
+                }
+                Msg::PackDone(result) => self.pack_done(result),
+                Msg::ImportedPacks(asked, packs) => self.packs_read(asked, packs),
+                Msg::FoundPacks(found) => {
+                    self.found_scanning = false;
+                    self.found_packs = found;
+                }
+                // Old versions log their session; it never reaches the window.
+                Msg::Line(_, line) if line.contains("Session ID is") => {}
+                Msg::Line(job, line) => {
+                    if job == Job::Client && line.starts_with(perf::GAME_FIRST_FRAME) {
+                        if let Some(pressed) = self.play_pressed.take() {
+                            self.perf
+                                .record_since("launcher.play_to_game_frame_ms", pressed);
+                        }
+                    }
+                    // The MCP server keeps its own server's log; the launcher's are the preparer's
+                    // and the game's.
+                    if job != Job::Server {
+                        console_page::keep_line(
+                            &mut self.prepare_log,
+                            &mut self.log_revision,
+                            line,
+                        );
+                    }
+                }
+                Msg::Exit(job, result) => {
+                    // A preparation (or a build) ended: the disk may have changed under the pages.
+                    backend::forget_prepared();
+                    let error = result.err();
+                    match job {
+                        Job::Prepare => {
+                            self.preparing = false;
+                            let tag = self.prepare_tag.take();
+                            let error =
+                                prepare_outcome(error, tag.as_deref(), backend::check_prepared);
+                            // A Play waiting for this preparation starts below once nothing
+                            // else is starting; one it failed for cannot.
+                            if error.is_some() {
+                                self.play_when_prepared = None;
+                            }
+                            if let (None, Some(started)) = (&error, self.prepare_started.take()) {
+                                self.perf.record_since("launcher.prepare_ms", started);
+                            }
+                            // A preparer process's exit status says little, so its last line
+                            // follows; the launcher's own errors are full sentences already.
+                            self.prepare_error = error.map(|e| {
+                                let tail = self
+                                    .prepare_log
+                                    .iter()
+                                    .rev()
+                                    .find(|l| !l.trim().is_empty())
+                                    .filter(|_| e.starts_with("Exited with"));
+                                tail.map_or(e.clone(), |t| format!("{e}: {t}"))
+                            });
+                            self.prepare_fix = prepare_fix_after(
+                                self.prepare_error.is_some(),
+                                backend::prepare_offers_mojang(),
+                                tag.as_deref(),
+                            );
+                            // Deleted while it was being prepared: said as Prepare says it.
+                            if let Some(tag) =
+                                tag.as_deref().filter(|_| self.prepare_error.is_some())
+                            {
+                                self.version_still_installed(tag);
+                            }
+                            let (ended, error) = (
+                                tag.map(|t| backend::prepared_in(&t)),
+                                self.prepare_error.clone(),
+                            );
+                            self.start_next_install();
+                            self.native_look_again(ended.as_deref(), error.as_deref());
+                        }
+                        Job::Client => {
+                            // The exit thread reaped the game; its child keeps the status.
+                            let client = self.client.take();
+                            let stop_pressed = std::mem::take(&mut self.client_stop_pressed);
+                            let leases_refused = client
+                                .as_ref()
+                                .is_some_and(|client| client.leases_refused.load(Ordering::SeqCst));
+                            let native_crash = client
+                                .and_then(|client| {
+                                    client
+                                        .child
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .try_wait()
+                                        .ok()?
+                                })
+                                .is_some_and(backend::native_crash_exit);
+                            // Any session file the game didn't read (it crashed first).
+                            account::discard_unread_sessions();
+                            self.come_back(cx);
+                            // The game saved: last played, sizes and pictures changed.
+                            self.worlds.stale();
+                            self.multiplayer.stale();
+                            self.screenshots.stale();
+                            self.game_packs.stale();
+                            let vars = std::mem::take(&mut self.client_vars);
+                            if let Some((id, started)) = self.client_run.take() {
+                                if let Err(e) = instances::record_play(&id, started.elapsed()) {
+                                    eprintln!("Play time not saved: {e}");
+                                }
+                                if let Some(i) = instances::list().into_iter().find(|i| i.id == id)
+                                {
+                                    horizon_launcher::launch::run_after_exit(
+                                        &i.launch, &i.home, &vars,
+                                    );
+                                }
+                                self.reload_instances();
+                            }
+                            // The run's own game folder: an instance's or a pack's keeps its reports.
+                            let home = self.client_home.clone().unwrap_or_else(backend::game_home);
+                            let since = self.client_started.take();
+                            let report =
+                                horizon_launcher::refusals::crash_report(leases_refused, || {
+                                    since
+                                        .and_then(|since| backend::crash_report_since(&home, since))
+                                });
+                            let start_crash = if native_crash && report.is_none() {
+                                self.start_crash_action()
+                            } else {
+                                None
+                            };
+                            // The game may have changed its graphics settings, or the launcher
+                            // just did: the instance's notice is read again.
+                            self.api_notice.replace(None);
+                            if let Some(action) = start_crash {
+                                if let backend::StartCrashAction::Switched { crashed, api_label } =
+                                    action
+                                {
+                                    let line = format!(
+                                        "KNG Client launcher: the {crashed} renderer crashed while starting in {}, so graphicsApi was switched from auto to {api_label}",
+                                        home.display()
+                                    );
+                                    // Windows only, as the record and the notice are.
+                                    if std::env::consts::OS == "windows" {
+                                        eprintln!("{line}");
+                                        console_page::keep_line(
+                                            &mut self.prepare_log,
+                                            &mut self.log_revision,
+                                            line,
+                                        );
+                                    }
+                                }
+                                self.client_error = Some(format_start_crash_action(action, &home));
+                            } else if error.is_some() || report.is_some() {
+                                let summary = report
+                                    .as_ref()
+                                    .and_then(|p| std::fs::read_to_string(p).ok())
+                                    .and_then(|text| backend::crash_summary(&text))
+                                    .or_else(|| {
+                                        let tail = self
+                                            .prepare_log
+                                            .iter()
+                                            .rev()
+                                            .find(|l| !l.trim().is_empty());
+                                        // A full sentence (a lease refusal) reads on into the line.
+                                        error.as_ref().map(|e| {
+                                            let gap = if e.ends_with('.') { " " } else { ": " };
+                                            tail.map_or(e.clone(), |t| format!("{e}{gap}{t}"))
+                                        })
+                                    })
+                                    .unwrap_or_default();
+                                let has_report = report.is_some();
+                                self.crash = Some(Crash {
+                                    report,
+                                    summary,
+                                    copied: false,
+                                    leases_refused,
+                                });
+                                if console_page::should_open_logs_on_exit(
+                                    false,
+                                    error.is_some(),
+                                    has_report,
+                                    stop_pressed,
+                                ) {
+                                    self.open_logs_after_crash();
+                                }
+                            }
+                        }
+                        Job::Server => {}
+                    }
                 }
             }
         }
@@ -255,16 +749,18 @@ impl Launcher {
         changed |= self.github_tick();
         changed |= self.native_log_read(cx);
         changed |= self.toast_tick();
-        changed |= self.mods_message_tick();
         changed |= self.console.tick_copy(Instant::now());
-        if self.page == Page::Play && self.home_tab == home_tabs::HomeTab::Console {
-            self.refresh_console(cx);
-        }
         changed |= home::getting_ready_live() && !motion::still();
         changed |= specimen::wanted() && !motion::still();
         if let Some(sign_in) = &self.sign_in {
             if let Some(state) = sign_in_change(&mut self.sign_in_state, sign_in.state()) {
+                if let SignInState::Browser(ref url) = state {
+                    cx.open_url(url);
+                }
                 if let SignInState::Done(Ok(ref account)) = state {
+                    if account.is_ely() {
+                        self.return_after_ely_login(cx);
+                    }
                     self.auth_busy.remove(&account.uuid);
                     #[cfg(target_os = "linux")]
                     self.clear_storage_note(&account.uuid);
@@ -1041,13 +1537,13 @@ fn format_start_crash_action(action: backend::StartCrashAction, home: &std::path
     let home_str = home.display().to_string();
     match action {
         backend::StartCrashAction::Switched { crashed, api_label } => trf(
-            "Horizon's {crashed} renderer crashed while starting on this graphics card, so the \
+            "KNG Client's {crashed} renderer crashed while starting on this graphics card, so the \
              game now uses {api}. Press Play to start it again. Video Settings > Graphics API \
              switches back.",
             &[("crashed", crashed), ("api", api_label)],
         ),
         backend::StartCrashAction::EnvOverride { crashed, var_name } => trf(
-            "Horizon's {crashed} renderer crashed while starting on this graphics card. Settings \
+            "KNG Client's {crashed} renderer crashed while starting on this graphics card. Settings \
              in {home} were left unchanged because environment variable {var_name} is set; unset \
              or change {var_name} before starting again.",
             &[
@@ -1067,7 +1563,7 @@ fn format_start_crash_action(action: backend::StartCrashAction, home: &std::path
                 backend::ManualApiSource::HorizonGraphics,
                 Some((fallback_key, fallback_label)),
             ) => trf(
-                "Horizon's {crashed} renderer crashed while starting on this graphics card. \
+                "KNG Client's {crashed} renderer crashed while starting on this graphics card. \
                  {chosen} was kept because it is set in your graphics settings; change \
                  graphicsApi:{fallback_key} in {home}/horizon-graphics.txt to use \
                  {fallback_label}.",
@@ -1084,7 +1580,7 @@ fn format_start_crash_action(action: backend::StartCrashAction, home: &std::path
                 backend::ManualApiSource::OptionsTxt,
                 Some((fallback_key @ ("opengl" | "vulkan"), fallback_label)),
             ) => trf(
-                "Horizon's {crashed} renderer crashed while starting on this graphics card. \
+                "KNG Client's {crashed} renderer crashed while starting on this graphics card. \
                  {chosen} was kept because preferredGraphicsBackend is set in {home}/options.txt; \
                  change preferredGraphicsBackend to \"{fallback_key}\" in {home}/options.txt \
                  (or set graphicsApi:{fallback_key} in {home}/horizon-graphics.txt) to use \
@@ -1099,7 +1595,7 @@ fn format_start_crash_action(action: backend::StartCrashAction, home: &std::path
             ),
             (true, backend::ManualApiSource::OptionsTxt, Some((fallback_key, fallback_label))) => {
                 trf(
-                    "Horizon's {crashed} renderer crashed while starting on this graphics card. \
+                    "KNG Client's {crashed} renderer crashed while starting on this graphics card. \
                  {chosen} was kept because preferredGraphicsBackend is set in {home}/options.txt; \
                  set graphicsApi:{fallback_key} in {home}/horizon-graphics.txt to use \
                  {fallback_label}.",
@@ -1117,7 +1613,7 @@ fn format_start_crash_action(action: backend::StartCrashAction, home: &std::path
                 backend::ManualApiSource::HorizonGraphics,
                 Some((fallback_key, fallback_label)),
             ) => trf(
-                "Horizon's {crashed} fallback renderer crashed while starting on this graphics \
+                "KNG Client's {crashed} fallback renderer crashed while starting on this graphics \
                  card ({chosen} is set in {home}/horizon-graphics.txt and could not start). Set \
                  graphicsApi:{fallback_key} in {home}/horizon-graphics.txt to use \
                  {fallback_label}.",
@@ -1131,7 +1627,7 @@ fn format_start_crash_action(action: backend::StartCrashAction, home: &std::path
             ),
             (false, backend::ManualApiSource::OptionsTxt, Some((fallback_key, fallback_label))) => {
                 trf(
-                    "Horizon's {crashed} fallback renderer crashed while starting on this graphics \
+                    "KNG Client's {crashed} fallback renderer crashed while starting on this graphics \
                  card ({chosen} is set in {home}/options.txt and could not start). Set \
                  graphicsApi:{fallback_key} in {home}/horizon-graphics.txt to use \
                  {fallback_label}.",
@@ -1145,7 +1641,7 @@ fn format_start_crash_action(action: backend::StartCrashAction, home: &std::path
                 )
             }
             (true, _, None) => trf(
-                "Horizon's {crashed} renderer crashed while starting on this graphics card. \
+                "KNG Client's {crashed} renderer crashed while starting on this graphics card. \
                  {chosen} was kept in {home}; no other working graphics API is available in your \
                  settings.",
                 &[
@@ -1155,7 +1651,7 @@ fn format_start_crash_action(action: backend::StartCrashAction, home: &std::path
                 ],
             ),
             (false, _, None) => trf(
-                "Horizon's {crashed} fallback renderer crashed while starting on this graphics \
+                "KNG Client's {crashed} fallback renderer crashed while starting on this graphics \
                  card ({chosen} is set in {home} and could not start).",
                 &[
                     ("crashed", crashed),

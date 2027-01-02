@@ -57,14 +57,15 @@ pub enum Verdict {
         why: &'static str,
         age: Age,
     },
-    /// It touches game code and its package doesn't say which (`why == Some("game-code")`), or its
-    /// list is for another build than its pin: it works on the build it was made for only.
+    /// Its package doesn't say what it uses (made by an older tool, missing game-code
+    /// fingerprints when `why == Some("game-code")`, or its list is for another build than its
+    /// pin): it works on the build it was made for only.
     NoList {
         made_for: String,
         why: Option<&'static str>,
         age: Age,
     },
-    /// It touches game code, and items it uses changed in this build.
+    /// Items it uses changed in this build.
     DoesNotFit {
         made_for: String,
         misfits: Vec<Misfit>,
@@ -245,13 +246,9 @@ pub(super) fn judge_with_game(
     surface: &mut dyn FnMut() -> Result<std::rc::Rc<mod_surface::Surface>, sdk_cache::Refusal>,
     game_fingerprints: &std::collections::BTreeMap<String, String>,
 ) -> Result<Verdict, sdk_cache::Refusal> {
-    judge_with_game_loader(
-        project,
-        build,
-        &project.bundle.native().game,
-        surface,
-        &mut || Ok(std::rc::Rc::new(game_fingerprints.clone())),
-    )
+    judge_with_game_loader(project, build, surface, &mut || {
+        Ok(std::rc::Rc::new(game_fingerprints.clone()))
+    })
 }
 
 /// Like [`judge_with_game`], loading the target build's game-code fingerprints lazily only when
@@ -259,7 +256,6 @@ pub(super) fn judge_with_game(
 pub(super) fn judge_with_game_loader(
     project: &api::Project<'_>,
     build: &str,
-    target_game: &str,
     surface: &mut dyn FnMut() -> Result<std::rc::Rc<mod_surface::Surface>, sdk_cache::Refusal>,
     game_fingerprints: &mut dyn FnMut() -> Result<
         std::rc::Rc<std::collections::BTreeMap<String, String>>,
@@ -273,16 +269,10 @@ pub(super) fn judge_with_game_loader(
         return Ok(Verdict::MadeFor);
     }
     let manifest = &project.bundle.manifest;
-    // Game-code fingerprints can establish compatibility between Nightlies
-    // of the same game. Only API-only source may cross the 26.4 -> 26.4.1 and 26.3 -> 26.4.1 boundaries.
-    let exact = if cross_game
-        && (made_for == build
-            || !horizon_platform::mod_package::index::previous_game(source_game, target_game))
-    {
-        Some("game version")
-    } else if cross_game {
-        prebuilt::changes_game(project)
-    } else {
+    if let Some(native) = &manifest.native {
+        // Every row kind by name: a new one does not compile until it is routed here. Mixins,
+        // loops, permissions and the rest are not exact-build-only: mixins and loops (and
+        // declared internals) are judged by their `game:*` fingerprints below.
         let horizon_platform::mod_package::manifest::Native {
             game: _,
             horizon: _,
@@ -294,26 +284,30 @@ pub(super) fn judge_with_game_loader(
             r#loop: _,
             world_control: _,
             level_reset: _,
-            level_unload: _,
             http: _,
-            session_join: _,
-            websocket: _,
-            microphone: _,
-            udp_socket: _,
-            saved_servers: _,
-        } = project.bundle.native();
-        [
-            (!module.is_empty(), "[[native.module]]"),
-            (!bridge.is_empty(), "[[native.bridge]]"),
-            (!state.is_empty(), "[[native.state]]"),
-            (prebuilt::uses_raw_internals(project), "internals"),
-        ]
-        .into_iter()
-        .find_map(|(used, why)| used.then_some(why))
-    };
-    if let Some(why) = exact {
+        } = native;
+        for (empty, table) in [
+            (module.is_empty(), "[[native.module]]"),
+            (bridge.is_empty(), "[[native.bridge]]"),
+            (state.is_empty(), "[[native.state]]"),
+        ] {
+            if !empty {
+                let age = sdk_cache::age(&made_for, build);
+                return Ok(Verdict::Exact {
+                    made_for,
+                    why: table,
+                    age,
+                });
+            }
+        }
+    }
+    if prebuilt::uses_raw_internals(project) {
         let age = sdk_cache::age(&made_for, build);
-        return Ok(Verdict::Exact { made_for, why, age });
+        return Ok(Verdict::Exact {
+            made_for,
+            why: "internals",
+            age,
+        });
     }
     let declared_game = declared_game_ids(manifest);
     let Some(table) = table(&project.bundle.dir).filter(|table| table.made_for == made_for) else {
@@ -325,13 +319,6 @@ pub(super) fn judge_with_game_loader(
         let why = (!declared_game.is_empty()).then_some("game-code");
         return Ok(Verdict::NoList { made_for, why, age });
     };
-    if cross_game && table.entries.iter().any(|e| uses::is_game_code_id(&e.id)) {
-        return Ok(Verdict::Exact {
-            age: sdk_cache::age(&made_for, build),
-            made_for,
-            why: "internals",
-        });
-    }
     if !declared_game.is_empty() {
         let listed: HashSet<&str> = table.entries.iter().map(|e| e.id.as_str()).collect();
         if declared_game.iter().any(|id| !listed.contains(id.as_str())) {
@@ -358,9 +345,6 @@ pub(super) fn judge_with_game_loader(
     if let Fit::DoesNotFit(misfits) =
         uses::fits_with_game(&table.entries, target.as_ref(), game_map)
     {
-        if !needs_game && prebuilt::changes_game(project).is_none() {
-            return Ok(Verdict::Untested { made_for, misfits });
-        }
         let age = sdk_cache::age(&made_for, build);
         return Ok(Verdict::DoesNotFit {
             made_for,

@@ -1,4 +1,4 @@
-//! The registry index through Horizon's signed registry list (mirror v2, #21270): the list verified for this
+//! The registry index through KNG Client's signed registry list (mirror v2, #21270): the list verified for this
 //! operation pins the index's SHA-256 and size; the index is fetched as `(objects, <sha256>)` from the list's bases
 //! and kept in the game folder by that digest (`index::record`), where the game reads it too.
 use horizon_platform::mod_package::index::record::{self, Pin, Record};
@@ -23,7 +23,7 @@ pub struct Verified {
 impl Verified {
     pub(super) fn of(list: &List) -> Result<Self, String> {
         let Body::Registry(registry) = &list.body else {
-            return Err("Horizon's registry list isn't a registry list.".into());
+            return Err("KNG Client's registry list isn't a registry list.".into());
         };
         Ok(Verified {
             epoch: list.epoch,

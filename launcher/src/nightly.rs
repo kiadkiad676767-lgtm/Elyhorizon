@@ -1,8 +1,8 @@
-//! Nightly (docs/release-flow.md): the only build Horizon ships since 2026-10-28, main plus the pull
+//! Nightly (docs/release-flow.md): the only build KNG Client ships since 2026-10-28, main plus the pull
 //! requests the trusted reviewers picked, published as the `nightly` pre-release a few times a day.
 //! Every launcher installs it as its update (`backend::horizon_update`), as its own version
 //! `nightly-<date>-<commit>`, beside the player's worlds, which it never touches. Its checksums must
-//! be the ones Horizon's releases list pins (`backend::install`).
+//! be the ones KNG Client's releases list pins (`backend::install`).
 //!
 //! Before that it was opt-in and played in its own "Nightly" instance (`instances/nightly/`):
 //! that instance, and its worlds, stay, and keep following the Nightly.
@@ -214,12 +214,134 @@ fn stale(
         .collect()
 }
 
-/// Reconstructs Stable only during migration. Only pre-instance launchers used
-/// the global selection as a fallback before the newest Nightly.
-pub(crate) fn legacy_stable_latest(installed: &[String], selected: Option<&str>) -> Option<String> {
-    // v0.2.97 was the last release before Nightlies. Older tags were never eligible.
-    let before_nightlies =
-        |tag: &str| backend::is_game_tag(tag) && backend::compare_versions(tag, "v0.2.97").is_le();
+/// A build on the Stable channel; `week` is the Monday of its week when it stands for one.
+#[derive(Debug, PartialEq, Eq)]
+pub struct StableBuild {
+    pub tag: String,
+    pub week: Option<String>,
+}
+
+/// The last game release before KNG Client shipped only Nightlies (docs/release-flow.md, "Nightly
+/// channel"). It and every older tag stay full releases on GitHub, so `releases/latest` keeps
+/// pointing at a game build for servers, but they are too old to be Stable.
+const LAST_BEFORE_NIGHTLIES: &str = "v0.2.97";
+
+/// The Stable channel's builds, newest first: the real (non-Nightly, non-pre-release) releases
+/// after [`LAST_BEFORE_NIGHTLIES`] when any exist; until then the newest Nightly of each Monday to
+/// Sunday week. `releases` is newest first, as GitHub lists them.
+pub fn stable_builds(releases: &[Release]) -> Vec<StableBuild> {
+    let real: Vec<_> = releases
+        .iter()
+        .filter(|r| {
+            r.nightly.is_none()
+                && r.asset.is_some()
+                && !r.prerelease
+                && backend::launcher_version(&r.tag).is_none()
+                && backend::compare_versions(&r.tag, LAST_BEFORE_NIGHTLIES).is_gt()
+        })
+        .map(|r| StableBuild {
+            tag: r.tag.clone(),
+            week: None,
+        })
+        .collect();
+    if !real.is_empty() {
+        return real;
+    }
+    use chrono::Datelike;
+    // (monday, date, tag): the newest date of a week wins; the first listed on a tie.
+    let mut weeks: Vec<(String, String, String)> = Vec::new();
+    for r in releases
+        .iter()
+        .filter(|r| r.nightly.is_some() && r.asset.is_some())
+    {
+        let Some(date) = date_of(&r.tag) else {
+            continue;
+        };
+        let Ok(day) = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d") else {
+            continue;
+        };
+        let monday =
+            (day - chrono::Duration::days(day.weekday().num_days_from_monday() as i64)).to_string();
+        match weeks.iter_mut().find(|w| w.0 == monday) {
+            Some(w) if w.1.as_str() < date => *w = (monday, date.into(), r.tag.clone()),
+            Some(_) => {}
+            None => weeks.push((monday, date.into(), r.tag.clone())),
+        }
+    }
+    weeks.sort_by(|a, b| b.0.cmp(&a.0));
+    weeks
+        .into_iter()
+        .map(|(monday, _, tag)| StableBuild {
+            tag,
+            week: Some(monday),
+        })
+        .collect()
+}
+
+/// The build Stable offers in `releases`: the newest of [`stable_builds`].
+pub fn stable_target(releases: &[Release]) -> Option<Release> {
+    let tag = stable_builds(releases).into_iter().next()?.tag;
+    releases.iter().find(|r| r.tag == tag).cloned()
+}
+
+/// Whether `a` and `b` are the same download: one tag, title and file.
+fn same_build(a: &Release, b: &Release) -> bool {
+    a.tag == b.tag && a.name == b.name && a.asset == b.asset
+}
+
+/// What Home offers a Stable instance set to Latest: [`stable_target`] when it isn't installed,
+/// and isn't `failed`, a download that failed and stays left out until the list is read again
+/// from GitHub.
+pub fn stable_offer(
+    releases: &[Release],
+    installed: &[String],
+    failed: Option<&Release>,
+) -> Option<Release> {
+    stable_target(releases)
+        .filter(|next| !installed.contains(&next.tag))
+        .filter(|next| !failed.is_some_and(|f| same_build(f, next)))
+}
+
+/// Installs `target`, Home's Stable update, in one press. GitHub's `nightly` may have moved on
+/// since the offer was read, so the download fails its check: then the list is read again from
+/// the network (`fresh`), given to `read` with the new target, and that one is installed once,
+/// unless it is `installed` already (by the command line, say): then nothing is downloaded or
+/// replaced. Returns the build tried last and how it went.
+pub fn install_stable(
+    target: Release,
+    fresh: impl FnOnce() -> Result<Vec<Release>, String>,
+    read: impl FnOnce(Vec<Release>, Option<&Release>),
+    installed: impl FnOnce(&str) -> bool,
+    install: impl Fn(&Release) -> Result<(), String>,
+) -> (Release, Result<(), String>) {
+    let Err(error) = install(&target) else {
+        return (target, Ok(()));
+    };
+    let Ok(list) = fresh() else {
+        return (target, Err(error));
+    };
+    let next = stable_target(&list).filter(|n| !same_build(n, &target));
+    read(list, next.as_ref());
+    match next {
+        Some(next) if installed(&next.tag) => (next, Ok(())),
+        Some(next) => {
+            let result = install(&next);
+            (next, result)
+        }
+        None => (target, Err(error)),
+    }
+}
+
+/// The newest installed Stable release, or the newest Nightly while Stable uses weekly builds.
+fn stable_latest(installed: &[String]) -> Option<String> {
+    newest_stable_release(installed).or_else(|| newest(installed, |tag| date_of(tag).is_some()))
+}
+
+fn before_nightlies(tag: &str) -> bool {
+    backend::is_game_tag(tag) && backend::compare_versions(tag, LAST_BEFORE_NIGHTLIES).is_le()
+}
+
+fn newest_stable_release(installed: &[String]) -> Option<String> {
     newest(installed, |tag| {
         backend::is_game_tag(tag) && !tag.contains('-') && !before_nightlies(tag)
     })
@@ -235,6 +357,21 @@ pub(crate) fn legacy_stable_latest(installed: &[String], selected: Option<&str>)
 pub fn latest_for(installed: &[String], selected: Option<&str>) -> Option<String> {
     newest(installed, |tag| date_of(tag).is_some())
         .or_else(|| {
+            selected
+                .filter(|tag| !before_nightlies(tag))
+                .map(str::to_owned)
+        })
+        .or_else(|| newest(installed, |tag| date_of(tag).is_some()))
+}
+
+/// The installed build a KNG Client instance on Latest plays for its channel.
+pub fn latest_for(
+    channel: Channel,
+    installed: &[String],
+    selected: Option<&str>,
+) -> Option<String> {
+    match channel {
+        Channel::Nightly => newest(installed, |tag| date_of(tag).is_some()).or_else(|| {
             installed
                 .iter()
                 .find(|tag| Some(tag.as_str()) == selected)

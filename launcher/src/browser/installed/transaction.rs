@@ -11,18 +11,8 @@ use std::path::{Path, PathBuf};
 
 pub(super) const PENDING: &str = "mod-browser/pending";
 const LIST: &str = "horizon-mods.txt";
-/// Upper bound on a transaction journal (`moves.json`): single or staged-batch installs.
-const MAX_JOURNAL_BYTES: u64 = 512 * 1024;
-/// Upper bound on entries in one transaction journal (`moves.json`): a modpack installs all its
-/// mods in one, and each entry is well under 512 bytes.
-const MAX_CHANGES: usize = 1024;
-
-/// One file or folder replacement in [`Installed::publish_batch`].
-pub(in crate::browser) struct FileChange<'a> {
-    pub old: Option<&'a str>,
-    pub new: Option<(&'a str, &'a Path)>,
-    pub directory: bool,
-}
+/// Upper bound on a transaction journal (`moves.json`): real journals hold 1..=2 entries.
+const MAX_JOURNAL_BYTES: u64 = 64 * 1024;
 
 fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = fs::File::create(path)?;
@@ -114,9 +104,7 @@ pub(in crate::browser) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     }
     #[cfg(windows)]
     return move_new_windows(from, to);
-    #[cfg(target_os = "android")]
-    return move_new_android(from, to);
-    #[cfg(not(any(windows, target_os = "android")))]
+    #[cfg(not(windows))]
     claim_move(from, to)
 }
 
@@ -142,31 +130,6 @@ fn move_new_linux(from: &Path, to: &Path) -> Option<io::Result<()>> {
     let e = io::Error::last_os_error();
     // renameat2 unavailable (very old kernel): the caller claims the name.
     (e.raw_os_error() != Some(libc::ENOSYS)).then_some(Err(e))
-}
-
-/// Android refuses hard links to every app, and allows them `renameat2` from Android 11. Before that
-/// a look comes ahead of the rename, in the app's own folders.
-#[cfg(target_os = "android")]
-fn move_new_android(from: &Path, to: &Path) -> io::Result<()> {
-    use std::os::unix::ffi::OsStrExt;
-    if crate::android::level() < 30 {
-        return vacant(to).and_then(|()| fs::rename(from, to));
-    }
-    let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes());
-    let (from, to) = (c(from)?, c(to)?);
-    // SAFETY: a plain system call on two strings that outlive it. Its name in the C library is
-    // missing from the Androids this app still starts on.
-    let rc = unsafe {
-        libc::syscall(
-            libc::SYS_renameat2,
-            libc::AT_FDCWD,
-            from.as_ptr(),
-            libc::AT_FDCWD,
-            to.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    };
-    (rc == 0).then_some(()).ok_or_else(io::Error::last_os_error)
 }
 
 #[cfg(target_os = "macos")]
@@ -240,8 +203,6 @@ pub(super) fn claim_move(from: &Path, to: &Path) -> io::Result<()> {
     } else if meta.is_file() {
         fs::hard_link(from, to)?;
         if let Err(e) = fs::remove_file(from) {
-            // Nothing is claimed at `to` on failure, and `from` stays in place:
-            // removing it can fail where linking succeeded (a read-only folder).
             let _ = fs::remove_file(to);
             return Err(e);
         }
@@ -353,7 +314,7 @@ fn recover(home: &Path) -> io::Result<()> {
         return Err(ErrorKind::InvalidData.into());
     }
     let changes: Vec<Change> = serde_json::from_slice(&journal_bytes)?;
-    if changes.is_empty() || changes.len() > MAX_CHANGES {
+    if !(1..=2).contains(&changes.len()) {
         return Err(ErrorKind::InvalidData.into());
     }
     for change in &changes {
@@ -467,39 +428,12 @@ impl Installed {
         settings: Option<String>,
         directory: bool,
     ) -> Result<(), String> {
-        self.publish_batch(
-            home,
-            &[FileChange {
-                old,
-                new,
-                directory,
-            }],
-            settings,
-        )
-    }
-
-    /// Atomically publishes zero or more file changes together with an optional
-    /// `horizon-mods.txt` update and the new `mod-browser.json` manifest.
-    /// Caller holds `lock_home` from the checked load through this commit.
-    pub(in crate::browser) fn publish_batch(
-        &self,
-        home: &Path,
-        file_changes: &[FileChange<'_>],
-        settings: Option<String>,
-    ) -> Result<(), String> {
-        if file_changes.is_empty() && settings.is_none() {
-            return Ok(());
-        }
         let temp = staging(home)?;
         let dir = temp.path().join("prepared");
         let pending = home.join(PENDING);
         let apply = || -> io::Result<()> {
             fs::create_dir(&dir)?;
-            let mut changes =
-                Vec::with_capacity(file_changes.len() + usize::from(settings.is_some()));
-            let mut seen_new = std::collections::HashSet::new();
-            // Files an earlier change moves away, so a later one may take their place.
-            let mut released = std::collections::HashSet::new();
+            let mut changes = Vec::new();
             let mut prepare =
                 |old: Option<&str>, new: Option<(&str, &Path)>, folder: bool| -> io::Result<()> {
                     let mut old_digest = None;
@@ -523,32 +457,23 @@ impl Installed {
                         old_digest,
                     };
                     if let Some((file, source)) = new {
-                        if !seen_new.insert(file.to_owned()) {
-                            return Err(io::Error::new(ErrorKind::AlreadyExists, file.to_owned()));
-                        }
                         let path = checked(home, file)?;
                         fs::create_dir_all(path.parent().unwrap())?;
-                        if old != Some(file) && !released.contains(file) {
+                        if old != Some(file) {
                             vacant(&path)?;
                         }
                         change.digest = Some(digest(source)?);
                         change.new = Some(file.to_owned());
                         fs::rename(source, dir.join(format!("new-{}", changes.len())))?;
                     }
-                    released.extend(change.old.clone());
                     changes.push(change);
                     Ok(())
                 };
-            for fc in file_changes {
-                prepare(fc.old, fc.new, fc.directory)?;
-            }
+            prepare(old, new, directory)?;
             if let Some(text) = settings {
                 let path = temp.path().join("settings");
                 write_synced(&path, text.as_bytes())?;
                 prepare(Some(LIST), Some((LIST, &path)), false)?;
-            }
-            if changes.len() > MAX_CHANGES {
-                return Err(ErrorKind::InvalidInput.into());
             }
             write_synced(&dir.join("moves.json"), &serde_json::to_vec(&changes)?)?;
             write_synced(&dir.join(MANIFEST), &serde_json::to_vec_pretty(self)?)?;
@@ -582,9 +507,7 @@ impl Installed {
                 if let Some(file) = &change.new {
                     let path = checked(home, file)?;
                     #[cfg(test)]
-                    if FAULT.get() == Some("replace")
-                        || (i == 1 && FAULT.get() == Some("replace-second"))
-                    {
+                    if FAULT.get() == Some("replace") {
                         FAULT.take();
                         return Err(ErrorKind::PermissionDenied.into());
                     }

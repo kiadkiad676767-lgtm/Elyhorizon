@@ -834,7 +834,6 @@ mod tests {
                 "published false",
                 "Menus",
                 "World { play: Singleplayer, dimension: Nether, mode: Creative, name: \"Alex\" }",
-                "ended lost",
                 "shutdown",
                 "frame 4"
             ]

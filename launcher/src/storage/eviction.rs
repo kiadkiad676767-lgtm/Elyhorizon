@@ -16,9 +16,7 @@ fn announce(report: &Report) {
 impl Storage {
     /// Run inside the existing build lease, never briefly releasing its exclusion.
     /// Only stamps shared build caches directly so build completion returns promptly
-    /// without walking or evicting across profiles. The moved Cargo home is stamped
-    /// too when this build used it, so a later cleanup can free it unless a build of
-    /// another build folder still holds it.
+    /// without walking or evicting across profiles.
     pub(crate) fn after_build(cache: &Cache) -> Result<(), Error> {
         let root = backend::build_dir().canonicalize()?;
         let storage = Self {
@@ -61,7 +59,7 @@ impl Storage {
                 .create(true)
                 .truncate(true)
                 .follow(FollowSymlinks::No);
-            open_or_create(&directory, ".last-used", &options)?;
+            directory.open_with(".last-used", &options)?;
             Ok(())
         };
 
@@ -81,12 +79,6 @@ impl Storage {
                     continue;
                 }
                 stamp_dir(&Path::new("rust").join(name))?;
-            }
-        }
-        // The Cargo home kept outside the build folder, when this build used it.
-        if let Some(home) = &self.moved_cargo {
-            if home.is_dir() && crate::rust_toolchain::cargo_home() == *home {
-                mark_used(home)?;
             }
         }
         Ok(())

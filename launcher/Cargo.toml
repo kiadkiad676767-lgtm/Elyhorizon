@@ -19,6 +19,8 @@ rustls-native-certs = "0.7"
 webpki-roots = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+url = "2"
+raw-window-handle = "0.6"
 # Validate trait injection bindings before passing them to the shared generator.
 syn = { version = "2", features = ["full", "visit"] }
 # Match generated helpers to the compiler's byte spans, without depending on formatting.
@@ -120,7 +122,6 @@ x11rb = { version = "0.13", default-features = false, features = ["randr"] }
 # Painting the window's title bar dark or light (titlebar::apply_appearance), and the system's
 # reduced motion (sky::moves): crates already in the lockfile through gpui and wgpu.
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAccessibility", "NSAppearance", "NSView", "NSWindow", "NSWorkspace"] }
-raw-window-handle = "0.6"
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
 # Java's heap slider reads the computer's memory; the uninstaller hides its running copy; an

@@ -1,5 +1,5 @@
-//! The player's own download of the pinned version from Mojang, for a signed-in account that
-//! owns Minecraft: Java Edition (#434), as other launchers get it: the version JSON, the client
+//! The player's own download of the pinned version from Mojang, after a fresh Microsoft
+//! ownership or Ely.by authentication check: the version JSON, the client
 //! jar, this system's libraries and the assets (the sounds), each checked against its sha1,
 //! in the official launcher's layout in the launcher's data folder. sources.rs then finds them
 //! there like any launcher's. Nothing of Mojang's is part of Horizon.
@@ -95,7 +95,7 @@ fn download_with(
     let manifest: Value = serde_json::from_slice(&fetch_manifest(pins, &manifest, fetch, log)?)
         .map_err(|e| format!("{}: {e}", manifest.display()))?;
     let client = &manifest["downloads"]["client"];
-    // A version Horizon doesn't pin takes its client's sha1 from its version file, itself
+    // A version KNG Client doesn't pin takes its client's sha1 from its version file, itself
     // checked against the sha1 Mojang's version list gives (`Pins::for_version`).
     let client_sha1 = match pins.client_sha1.as_str() {
         "" => text(client, "sha1")?,
@@ -184,19 +184,9 @@ fn download_with(
         .and_then(|_| objects(&read_json(&index.path)?, dir))
         .and_then(|objects| {
             log(format!("Downloading the sounds ({} files)", objects.len()));
-            // A connection that fails now and then is tried again, and a file that still fails
-            // does not stop the others: the next download fetches what is left.
-            let retrying = |url: &str| {
-                let mut got = fetch(url);
-                for _ in 0..2 {
-                    if got.is_ok() {
-                        break;
-                    }
-                    got = fetch(url);
-                }
-                got
-            };
-            fetch_each(&objects, jobs, &retrying, cancel, log, false)
+            // The shared GET client owns bounded backoff/retries; do not multiply
+            // its attempts here or retry permanent errors. Keep all verified objects.
+            fetch_each(&objects, jobs, fetch, cancel, log, false)
         });
     match assets {
         Err(e) if e == CANCELLED => return Err(e),
@@ -444,7 +434,7 @@ fn fetch_file(fetch: Fetch, file: &File) -> Result<Vec<u8>, String> {
     }
     match sha1_hex(&body) {
         actual if actual == file.sha1 => Ok(body),
-        actual => Err(format!("is not the one Horizon pins (sha1 {actual})")),
+        actual => Err(format!("is not the one KNG Client pins (sha1 {actual})")),
     }
 }
 

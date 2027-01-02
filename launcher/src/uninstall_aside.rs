@@ -49,7 +49,7 @@ fn parent(path: &str) -> Option<String> {
     let trimmed = path.trim_end_matches(['\\', '/']);
     let cut = trimmed.rfind(['\\', '/'])?;
     let parent = &trimmed[..cut];
-    // `C:\Horizon Launcher` → `C:\`, not the drive-relative `C:`.
+    // `C:\KNG Client` → `C:\`, not the drive-relative `C:`.
     Some(if parent.ends_with(':') {
         format!(r"{parent}\")
     } else {
@@ -66,14 +66,13 @@ mod tests {
         // GitHub's Windows runner: the smoke installs under D:, TEMP is on C:.
         assert_eq!(
             aside_dirs(
-                r"D:\a\_temp/setup-smoke\Horizon Launcher",
-                r"C:\Users\RUNNER~1\AppData\Local\Temp",
-                false
+                r"D:\a\_temp/setup-smoke\KNG Client",
+                r"C:\Users\RUNNER~1\AppData\Local\Temp"
             ),
             vec![r"D:\a\_temp/setup-smoke".to_string()]
         );
         assert_eq!(
-            aside_dirs(r"\\nas\games\Horizon Launcher", r"C:\Temp", false),
+            aside_dirs(r"\\nas\games\KNG Client", r"C:\Temp"),
             vec![r"\\nas\games".to_string()]
         );
     }
@@ -93,9 +92,8 @@ mod tests {
     fn temp_on_the_same_drive_comes_first() {
         assert_eq!(
             aside_dirs(
-                r"C:\Users\p\AppData\Local\Programs\Horizon Launcher",
-                r"c:\Users\p\AppData\Local\Temp\",
-                false
+                r"C:\Users\p\AppData\Local\Programs\KNG Client",
+                r"c:\Users\p\AppData\Local\Temp\"
             ),
             vec![
                 r"c:\Users\p\AppData\Local\Temp\".to_string(),
@@ -103,15 +101,11 @@ mod tests {
             ]
         );
         assert_eq!(
-            aside_dirs(r"\\?\D:\Horizon Launcher\", r"D:\Temp", false),
+            aside_dirs(r"\\?\D:\KNG Client\", r"D:\Temp"),
             vec![r"D:\Temp".to_string(), r"\\?\D:\".to_string()]
         );
         assert_eq!(
-            aside_dirs(
-                r"\\NAS\Games\Horizon Launcher",
-                r"\\?\UNC\nas\games\tmp",
-                false
-            ),
+            aside_dirs(r"\\NAS\Games\KNG Client", r"\\?\UNC\nas\games\tmp"),
             vec![
                 r"\\?\UNC\nas\games\tmp".to_string(),
                 r"\\NAS\Games".to_string()
@@ -122,7 +116,7 @@ mod tests {
     #[test]
     fn an_unknown_temp_volume_is_never_trusted() {
         assert_eq!(
-            aside_dirs(r"C:\Games\Horizon Launcher", "tmp", false),
+            aside_dirs(r"C:\Games\KNG Client", "tmp"),
             vec![r"C:\Games".to_string()]
         );
     }

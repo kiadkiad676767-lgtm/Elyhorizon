@@ -1,4 +1,5 @@
-//! Microsoft account sign-in (docs/microsoft-account.md): the OAuth device-code flow, then Xbox
+//! Microsoft account sign-in (docs/microsoft-account.md), and Ely.by browser sign-in
+//! (docs/elyby-account.md). Microsoft uses the OAuth device-code flow, then Xbox
 //! Live, XSTS and the Minecraft services, the game ownership check and the profile. Secrets (the
 //! Microsoft refresh token, the Minecraft access token, the last ownership answer) live in the OS
 //! keychain or a private file (macOS and systems without a keychain); accounts.json keeps only
@@ -10,8 +11,9 @@
 //! Minecraft: Java Edition, as other launchers do, and the game plays as the selected account.
 //! The game binary itself, its harnesses and the servers don't go through the launcher's gate.
 //!
-//! The Azure app (client ID) is Horizon's own and is configuration: `HORIZON_MSA_CLIENT_ID` at
+//! The Azure app (client ID) is KNG Client's own and is configuration: `HORIZON_MSA_CLIENT_ID` at
 //! build time, or at run time to override it. Without one, sign-in says it is not configured.
+pub mod ely;
 pub mod session;
 mod storage;
 pub mod offline;
@@ -26,7 +28,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// The service name for credentials in the system keychain.
 pub const SERVICE: &str = "dev.playhorizon.launcher";
 const SCOPE: &str = "XboxLive.signin offline_access";
-pub const NOT_CONFIGURED: &str = "This build of the launcher has no Microsoft sign-in (HORIZON_MSA_CLIENT_ID), so it can't start the game.";
+pub const NOT_CONFIGURED: &str =
+    "Microsoft sign-in is not configured in this build (HORIZON_MSA_CLIENT_ID).";
 /// What every Play says while no account in the launcher owns the game.
 pub const NEEDS_OWNER: &str =
     "Sign in with a Microsoft account that owns Minecraft: Java Edition to play";
@@ -597,6 +600,9 @@ pub fn wait_for_sign_in(
             }
             std::thread::sleep(Duration::from_millis(100));
         }
+        if now() > code.expires_at {
+            return Err(failed.unwrap_or_else(|| "The sign-in code expired. Start again.".into()));
+        }
         match poll(ep, client_id, code)? {
             Poll::Pending => {
                 failed = None;
@@ -641,26 +647,14 @@ fn xsts_error(code: u64) -> String {
     let code_str = code.to_string();
     let args = [("code", code_str.as_str())];
     match code {
-        2148916233 => crate::i18n::trf(
-            "This Microsoft account has no Xbox profile yet (error {code}). Sign in once at xbox.com to create one, then try again.",
-            &args,
-        ),
-        2148916235 => crate::i18n::trf(
-            "Xbox Live is not available in your country or region (error {code}).",
-            &args,
-        ),
-        2148916236 | 2148916237 => crate::i18n::trf(
-            "This account needs adult verification on xbox.com before it can play (error {code}).",
-            &args,
-        ),
+        2148916233 => "This Microsoft account has no Xbox profile yet. Sign in once at xbox.com to create one, then try again.".into(),
+        2148916235 => "Xbox Live is not available in your country or region.".into(),
+        2148916236 | 2148916237 => "This account needs adult verification on xbox.com before it can play.".into(),
         2148916238 => crate::i18n::trf(
-            "This is a child account (error {code}): an adult needs to add this account to a Microsoft family in Microsoft family settings ({url}).",
-            &[
-                ("code", code_str.as_str()),
-                ("url", horizon_addresses::MICROSOFT_FAMILY),
-            ],
+            "This is a child account (error {code}): an adult needs to add this account to a Microsoft family in Microsoft family settings.",
+            &[("code", &code.to_string())],
         ),
-        _ => crate::i18n::trf("Xbox Live refused the sign-in (error {code}).", &args),
+        other => format!("Xbox Live refused the sign-in (error {other})."),
     }
 }
 
@@ -819,7 +813,8 @@ fn owns_game(ep: &Endpoints, token: &str) -> Result<bool, ServiceError> {
 /// A Minecraft profile, as the launcher shows and remembers it (no secrets).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Account {
-    /// The profile UUID without dashes.
+    /// Stable launcher identity: an undashed Microsoft UUID, or `ely:<uuid>`.
+    /// Use `profile_uuid()` when talking to the game or a profile service.
     pub uuid: String,
     pub name: String,
     /// The active skin's URL (textures.minecraft.net) and model ("classic" or "slim").
@@ -829,7 +824,23 @@ pub struct Account {
     pub cape: Option<String>,
 }
 
-/// The Minecraft profile, or none if the service returned HTTP 404 for this sign-in.
+impl Account {
+    pub fn is_ely(&self) -> bool {
+        self.uuid.starts_with("ely:")
+    }
+    pub fn profile_uuid(&self) -> &str {
+        self.uuid.strip_prefix("ely:").unwrap_or(&self.uuid)
+    }
+    pub fn provider_label(&self) -> &'static str {
+        if self.is_ely() {
+            "Ely.by account"
+        } else {
+            "Microsoft account"
+        }
+    }
+}
+
+/// The profile; none when the account has none (it doesn't own the game, or never made one).
 fn profile(ep: &Endpoints, token: &str) -> Result<Option<Account>, ServiceError> {
     let (status, v) = send(
         bearer(
@@ -877,6 +888,10 @@ fn profile(ep: &Endpoints, token: &str) -> Result<Option<Account>, ServiceError>
 /// What the launcher saves for one account.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Secrets {
+    #[serde(default, skip_serializing_if = "is_false")]
+    ely_oauth: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    ely: bool,
     refresh_token: String,
     #[serde(default)]
     sign_in_required: bool,
@@ -896,6 +911,9 @@ pub struct Secrets {
 }
 fn owned_at_sign_in() -> bool {
     true
+}
+fn is_false(value: &bool) -> bool {
+    !value
 }
 impl std::fmt::Debug for Secrets {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -939,6 +957,8 @@ impl Secrets {
     fn new(refresh_token: String, mc: Minecraft) -> Self {
         Self {
             refresh_token,
+            ely: false,
+            ely_oauth: false,
             sign_in_required: false,
             minecraft_token: mc.token,
             minecraft_expires_at: mc.expires_at,
@@ -1041,6 +1061,12 @@ fn check_with(
     force: bool,
     progress: &dyn Fn(session::Phase),
 ) -> Check {
+    if account.is_ely() != secrets.ely {
+        return Check::NoAnswer(SIGN_IN_AGAIN.into(), secrets);
+    }
+    if account.is_ely() {
+        return ely::refresh(account, secrets);
+    }
     if secrets.sign_in_required {
         return Check::NoAnswer(SIGN_IN_AGAIN.into(), secrets);
     }
@@ -1618,13 +1644,14 @@ impl FileStore {
     /// another install, or whose install secret is gone.
     fn unseal(&self, bytes: &[u8]) -> Result<Option<(Vec<u8>, bool)>, String> {
         use chacha20poly1305::{aead::Aead, KeyInit};
-        let (key, old, rest) = if let Some(rest) = bytes.strip_prefix(SEALED) {
+        let (key, fallback, old, rest) = if let Some(rest) = bytes.strip_prefix(SEALED) {
             let Some(secret) = self.install_secret(false)? else {
                 return Ok(None);
             };
-            (file_key(&secret), false, rest)
+            // Earlier KNG Client releases used the installation secret directly.
+            (file_key(&secret), Some(secret.into()), false, rest)
         } else if let Some(rest) = bytes.strip_prefix(SEALED_V1) {
-            (file_key_v1(), true, rest)
+            (file_key_v1(), None, true, rest)
         } else {
             return Ok(None);
         };
@@ -1632,10 +1659,14 @@ impl FileStore {
             return Ok(None);
         };
         let nonce: [u8; 12] = nonce.try_into().expect("12 bytes");
-        Ok(chacha20poly1305::ChaCha20Poly1305::new(&key)
-            .decrypt(&nonce.into(), sealed)
-            .ok()
-            .map(|json| (json, old)))
+        let decrypt = |key| {
+            chacha20poly1305::ChaCha20Poly1305::new(key)
+                .decrypt(&nonce.into(), sealed)
+                .ok()
+        };
+        Ok(decrypt(&key)
+            .map(|json| (json, old))
+            .or_else(|| fallback.as_ref().and_then(decrypt).map(|json| (json, true))))
     }
 }
 
@@ -1795,7 +1826,7 @@ impl SecretStore for SystemStore {
             let attributes = vec![("service", SERVICE), ("account", key)];
             keyring
                 .create_item(
-                    "Horizon launcher: Minecraft account",
+                    "KNG Client launcher: Minecraft account",
                     &attributes,
                     secret.as_bytes(),
                     true,
@@ -1952,7 +1983,7 @@ fn remove_pieces(items: &dyn Items, key: &str) -> Result<(), String> {
 /// the player's credential store is full (an undocumented limit of its total size). The Xbox app
 /// and the Minecraft Launcher are known to leave hundreds of items there (#4313, #4366).
 #[cfg(any(target_os = "windows", test))]
-pub const CREDENTIAL_MANAGER_FULL: &str = "Windows Credential Manager is full, so Horizon can't \
+pub const CREDENTIAL_MANAGER_FULL: &str = "Windows Credential Manager is full, so KNG Client can't \
      keep your sign-in (Windows error 8; it isn't your computer's memory). Open Credential Manager \
      from the Start menu, go to Windows Credentials and remove entries you no longer use, then sign \
      in again. The Xbox app and the Minecraft Launcher often leave many XblGrts and Xbl| entries \
@@ -2107,19 +2138,10 @@ impl Layered {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .extend(keys.iter().cloned());
-        if keys.is_empty() {
-            return layered;
-        }
-        let mut handed = Vec::new();
-        // One keychain lock and one file snapshot for the batch: another launcher's renewal or
-        // sign-out waits for it, and no key is handed over from a stale read. Settlement happens
-        // under the same lock, so no process can write a new sign-out marker with the handed
-        // value between the keychain taking the secret and the file settling it.
-        let _ = layered.keychain_writes(|| {
-            let entries = layered.file.snapshot()?;
-            for key in &keys {
-                let Some(secret) = entries.get(key) else {
-                    continue;
+        for key in keys {
+            let handed = layered.keychain_writes(|| {
+                let Some(secret) = layered.file.entry(&key)? else {
+                    return Ok(());
                 };
                 if storage::kept(secret) {
                     continue;
@@ -2208,10 +2230,21 @@ impl Layered {
     }
 }
 
-impl Layered {
-    /// A key the file no longer has: another process may have handed it to the keychain, which
-    /// answers again.
-    fn get_from_keychain(&self, key: &str) -> Result<Option<String>, String> {
+impl SecretStore for Layered {
+    fn get(&self, key: &str) -> Result<Option<String>, String> {
+        match self.file.entry(key)? {
+            Some(secret) if secret == SIGNED_OUT => return Ok(None),
+            Some(secret) => {
+                self.parked
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(key.into());
+                return Ok(Some(secret));
+            }
+            None => {}
+        }
+        // Seen in the file and gone from it: another process handed it to the keychain, which
+        // answers again.
         if self.is_away()
             && self
                 .parked
@@ -2535,7 +2568,13 @@ impl Accounts {
         let undashed = who.replace('-', "").to_lowercase();
         self.accounts
             .iter()
-            .find(|a| a.name.eq_ignore_ascii_case(who) || a.uuid == undashed)
+            .find(|a| a.uuid == undashed)
+            .or_else(|| {
+                self.accounts
+                    .iter()
+                    .find(|a| a.name.eq_ignore_ascii_case(who))
+            })
+            .or_else(|| self.accounts.iter().find(|a| a.profile_uuid() == undashed))
     }
     /// Keep a new or renewed account, its secrets in the store, and select it.
     pub fn add(
@@ -2569,27 +2608,18 @@ impl Accounts {
     /// request): what Play needs.
     pub fn has_owner(&self, store: &dyn SecretStore) -> bool {
         // The selected account first: it owning the game ends the search after one account's
-        // item, without waiting for any other keychain reads.
-        let selected = self.selected();
-        if let Some(account) = selected {
-            if secrets_in(store, &account.uuid).is_some_and(|s| s.owns) {
-                return true;
-            }
-        }
-        let rest: Vec<&str> = self
-            .accounts
-            .iter()
-            .filter(|a| Some(*a) != selected)
-            .map(|a| a.uuid.as_str())
-            .collect();
-        if rest.is_empty() {
-            return false;
-        }
-        // The rest from one snapshot where the store can (one file decrypt/parse, no per-account
-        // lock), stopping at the first owner and keeping keychain reads lazy: only reached when
-        // the selected account doesn't own it.
-        let mut owns = |text: &str| serde_json::from_str::<Secrets>(text).is_ok_and(|s| s.owns);
-        store.any_matching(&rest, &mut owns)
+        // item — every account's item read can ask for the keychain (macOS, #4912).
+        self.selected()
+            .into_iter()
+            .chain(self.accounts.iter().filter(|a| Some(*a) != self.selected()))
+            .any(|a| !a.is_ely() && secrets_in(store, &a.uuid).is_some_and(|s| s.owns))
+    }
+
+    /// Ely authentication permits playing prepared KNG Client resources, never Mojang downloads.
+    pub fn can_play(&self, store: &dyn SecretStore) -> bool {
+        self.selected().is_some_and(|a| {
+            a.is_ely() && secrets_in(store, &a.uuid).is_some_and(|s| s.ely && !s.sign_in_required)
+        }) || self.has_owner(store)
     }
 
     /// Plays as the signed-in account `uuid`.
@@ -2620,15 +2650,12 @@ impl Accounts {
         path: &Path,
     ) -> Result<Self, String> {
         let _operation = session::lock(store)?;
-        // Not `load_from`: a list that can't be read would be saved back as an empty one.
-        let mut accounts = Self::read_from(path)?;
-        accounts.remove(store, uuid)?;
-        accounts.save_to(path)?;
-        Ok(accounts)
-    }
-
-    /// [`Self::sign_out`]'s change to the list; the caller holds the accounts' lock.
-    fn remove(&mut self, store: &dyn SecretStore, uuid: &str) -> Result<(), String> {
+        if self.find(uuid).is_some_and(Account::is_ely) {
+            if let Some(secrets) = secrets_in(store, uuid) {
+                // Local sign-out must work even while the provider is unreachable.
+                let _ = ely::invalidate(&secrets);
+            }
+        }
         store.delete(uuid)?;
         self.accounts.retain(|a| a.uuid != uuid);
         if self.selected.as_deref() == Some(uuid) {
@@ -2690,42 +2717,39 @@ pub struct Launch {
     pub recheck: Option<String>,
 }
 
-/// Renewed sign-ins the keychain refused to keep since the last showing, for
-/// the window or the terminal to show once. Accumulated, not replaced: one
-/// launch can fail to save several accounts (the selected, then partners).
-static UNSAVED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+impl Launch {
+    /// A fresh provider answer permits automatic installation. Remembered sessions
+    /// and the offline developer option never authorize a download.
+    pub(crate) fn download_name(&self) -> Option<&str> {
+        if let Some((account, _)) = &self.owner {
+            return Some(&account.name);
+        }
+        self.session
+            .as_ref()
+            .filter(|(a, s)| a.is_ely() && s.ely && !s.sign_in_required && self.offline.is_none())
+            .map(|(a, _)| a.name.as_str())
+    }
+}
+
+pub(crate) fn launch_for_download(
+    ep: &Endpoints,
+    client_id: Option<&str>,
+    store: &dyn SecretStore,
+    accounts: &mut Accounts,
+) -> Result<Launch, NoOwner> {
+    if accounts.selected().is_some_and(Account::is_ely) {
+        launch_for_game(ep, client_id, store, accounts)
+    } else {
+        launch(ep, client_id, store, accounts)
+    }
+}
+
+/// The last [`Launch::unsaved`], for the window or the terminal to show once.
+static UNSAVED: Mutex<Option<String>> = Mutex::new(None);
 
 /// What launches since the last showing couldn't save in the keychain, once each.
 pub fn take_unsaved() -> Option<String> {
-    let mut held = UNSAVED.lock().unwrap_or_else(|e| e.into_inner());
-    (!held.is_empty()).then(|| std::mem::take(&mut *held).join("\n"))
-}
-
-/// What the window says (`said`, a launch error for one), and [`take_unsaved`] after it.
-pub fn with_unsaved(said: Option<String>) -> Option<String> {
-    match (said, take_unsaved()) {
-        (Some(said), Some(unsaved)) => Some(format!("{}\n{unsaved}", crate::i18n::tr(&said))),
-        (said, unsaved) => said.or(unsaved),
-    }
-}
-
-fn note_unsaved(said: String) {
-    let mut held = UNSAVED.lock().unwrap_or_else(|e| e.into_inner());
-    if !held.contains(&said) {
-        held.push(said);
-    }
-}
-
-fn unsaved_notice(name: &str, error: &str) -> String {
-    crate::i18n::trf(
-        if cfg!(target_os = "macos") {
-            "{account}'s renewed sign-in couldn't be saved in the secrets file ({error}). You may have to sign in again next time."
-        } else {
-            "{account}'s renewed sign-in couldn't be saved in the keychain ({error}): you may \
-         have to sign in again next time."
-        },
-        &[("account", name), ("error", error)],
-    )
+    UNSAVED.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 /// The owner gate: the game starts only while an account in the launcher owns Minecraft: Java
@@ -2773,6 +2797,9 @@ fn launch_inner(
     let mut owned = false;
     let mut unreadable = None;
     for account in order {
+        if account.is_ely() {
+            continue;
+        }
         if owned {
             break;
         }
@@ -2868,8 +2895,12 @@ fn launch_inner(
             if let Some(text) = after {
                 // The game still starts; the player hears why the next launch may ask again.
                 if let Err(e) = store.set(&account.uuid, &text) {
-                    let said = unsaved_notice(&account.name, &e.to_string());
-                    note_unsaved(said.clone());
+                    let said = format!(
+                        "{}'s renewed sign-in couldn't be saved in the keychain ({e}): you may \
+                         have to sign in again next time.",
+                        account.name
+                    );
+                    *UNSAVED.lock().unwrap_or_else(|e| e.into_inner()) = Some(said.clone());
                     pass.unsaved = Some(said);
                 }
             }
@@ -2893,8 +2924,77 @@ pub fn launch_for_game(
     store: &dyn SecretStore,
     accounts: &mut Accounts,
 ) -> Result<Launch, NoOwner> {
+    launch_for_game_with_refresh(ep, client_id, store, accounts, &ely::refresh)
+}
+
+fn launch_for_game_with_refresh(
+    ep: &Endpoints,
+    client_id: Option<&str>,
+    store: &dyn SecretStore,
+    accounts: &mut Accounts,
+    refresh_ely: &dyn Fn(&Account, Secrets) -> Check,
+) -> Result<Launch, NoOwner> {
     if accounts.selected().is_none() {
         accounts.selected = accounts.accounts.first().map(|a| a.uuid.clone());
+    }
+    if let Some(account) = accounts.selected().filter(|a| a.is_ely()).cloned() {
+        let _operation = session::lock(store).map_err(|reason| NoOwner {
+            keyring: Some(reason),
+        })?;
+        let secrets = store
+            .get(&account.uuid)
+            .map_err(|reason| NoOwner {
+                keyring: Some(reason),
+            })?
+            .and_then(|text| serde_json::from_str::<Secrets>(&text).ok())
+            .filter(|s| s.ely)
+            .ok_or_else(|| NoOwner {
+                keyring: Some(crate::i18n::tr(ely::EXPIRED).to_owned()),
+            })?;
+        return match refresh_ely(&account, secrets) {
+            Check::Owns(renewed, secrets) => {
+                store
+                    .set(
+                        &renewed.uuid,
+                        &serde_json::to_string(&secrets).map_err(|reason| NoOwner {
+                            keyring: Some(reason.to_string()),
+                        })?,
+                    )
+                    .map_err(|reason| NoOwner {
+                        keyring: Some(reason.to_string()),
+                    })?;
+                accounts.update(renewed.clone());
+                Ok(Launch {
+                    session: Some((renewed, secrets)),
+                    ..Launch::default()
+                })
+            }
+            Check::NoAnswer(message, secrets) => {
+                store
+                    .set(
+                        &account.uuid,
+                        &serde_json::to_string(&secrets).map_err(|reason| NoOwner {
+                            keyring: Some(reason.to_string()),
+                        })?,
+                    )
+                    .map_err(|reason| NoOwner {
+                        keyring: Some(reason.to_string()),
+                    })?;
+                if secrets.sign_in_required {
+                    return Err(NoOwner {
+                        keyring: Some(message),
+                    });
+                }
+                Ok(Launch {
+                    session: Some((account, secrets)),
+                    offline: Some(message),
+                    ..Launch::default()
+                })
+            }
+            Check::DoesNot(_) => Err(NoOwner {
+                keyring: Some(crate::i18n::tr(ely::EXPIRED).to_owned()),
+            }),
+        };
     }
     let pass = launch(ep, client_id, store, accounts)?;
     // This pass's verdict first: a session means the services just said the
@@ -2959,9 +3059,9 @@ fn new_session_file(
     ));
     let body = json!({
         "name": account.name,
-        "uuid": account.uuid,
+        "uuid": account.profile_uuid(),
         "access_token": secrets.minecraft_token,
-        "user_type": "msa",
+        "user_type": if account.is_ely() { "elyby" } else { "msa" },
         "xuid": secrets.xuid,
     });
     Ok((path, body.to_string()))
@@ -2996,32 +3096,7 @@ fn launch_session_file(
     account: &Account,
     secrets: &Secrets,
 ) -> Result<PathBuf, String> {
-    let session = new_session_file(dir, account, secrets)?;
-    let path = session.0.clone();
-    let mut unwritten = UNWRITTEN.lock().unwrap_or_else(|e| e.into_inner());
-    unwritten.push(session);
-    Ok(path)
-}
-
-/// Writes the session files `cmd` was given, just before it starts. After an error it must not:
-/// its game would find no session.
-pub(crate) fn write_sessions(cmd: &std::process::Command) -> Result<(), String> {
-    // By their random names: `HORIZON_ACCOUNT_SESSIONS` holds the paths as JSON.
-    let given = |path: &Path| {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        cmd.get_args()
-            .chain(cmd.get_envs().filter_map(|(_, value)| value))
-            .any(|word| word.to_string_lossy().contains(&*name))
-    };
-    let mut unwritten = UNWRITTEN.lock().unwrap_or_else(|e| e.into_inner());
-    for (path, body) in unwritten.extract_if(.., |(path, _)| given(path)) {
-        write_launch_session_file(path, &body)?;
-    }
-    Ok(())
-}
-
-/// Writes a session file for a game that starts now (see [`UNREAD`]).
-fn write_launch_session_file(path: PathBuf, body: &str) -> Result<(), String> {
+    let path = write_session_file(dir, account, secrets)?;
     let mut unread = UNREAD.lock().unwrap_or_else(|e| e.into_inner());
     if unread.is_empty() {
         // One reaper while files wait; it ends with the list (under its lock, so a file added
@@ -3068,7 +3143,6 @@ fn reap(unread: &mut Vec<PathBuf>, life: Duration) {
 /// Deletes the session files written for a launch whose game didn't start, or has ended: any it
 /// didn't read is left over (a game deletes those it reads).
 pub fn discard_unread_sessions() {
-    UNWRITTEN.lock().unwrap_or_else(|e| e.into_inner()).clear();
     let files = std::mem::take(&mut *UNREAD.lock().unwrap_or_else(|e| e.into_inner()));
     for path in files {
         let _ = std::fs::remove_file(path);
@@ -3091,6 +3165,12 @@ fn accept_sign_in(
     }
     if let Some(expected) = expected {
         if expected.uuid != account.uuid {
+            if expected.is_ely() {
+                return Err(crate::i18n::trf(
+                    "Signed in as {actual} instead of {expected}. Use the Ely.by account for {expected}.",
+                    &[("actual", &account.name), ("expected", &expected.name)],
+                ));
+            }
             return Err(format!(
                 "Signed in as {} instead of {}. Use the Microsoft account for {} and try again.",
                 account.name, expected.name, expected.name
@@ -3113,6 +3193,8 @@ fn accept_sign_in(
 #[derive(Clone, Debug, PartialEq)]
 pub enum SignInState {
     Starting,
+    /// Ely.by authorization URL; contains no access token or client secret.
+    Browser(String),
     /// Waiting for the player at `verification_uri` with `user_code`.
     Code(DeviceCode),
     Working(session::Phase),
@@ -3126,6 +3208,47 @@ pub struct SignIn {
 }
 
 impl SignIn {
+    pub fn start_ely(expected: Option<Account>) -> Self {
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+        let state = Arc::new(Mutex::new(SignInState::Starting));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (thread_state, thread_cancel) = (state.clone(), cancel.clone());
+        std::thread::spawn(move || {
+            let result = (|| {
+                let config = ely::oauth::Config::load()?;
+                let flow = ely::oauth::BrowserFlow::new(config)?;
+                *thread_state.lock().unwrap() =
+                    SignInState::Browser(flow.authorization_url(expected.as_ref()));
+                flow.finish(
+                    &|| thread_cancel.load(Ordering::Relaxed),
+                    |account, secrets| {
+                        *thread_state.lock().unwrap() =
+                            SignInState::Working(session::Phase::Saving);
+                        let store = store();
+                        let _operation = session::lock(store)?;
+                        let mut accounts = Accounts::load();
+                        accept_sign_in(
+                            &mut accounts,
+                            store,
+                            expected.as_ref(),
+                            account.clone(),
+                            &secrets,
+                            &|| thread_cancel.load(Ordering::Relaxed),
+                            &|_| {},
+                        )?;
+                        accounts.save()?;
+                        Ok(account)
+                    },
+                )
+            })();
+            *thread_state.lock().unwrap() = SignInState::Done(result);
+        });
+        Self { state, cancel }
+    }
+
     pub fn start() -> Self {
         Self::start_expected(None)
     }
@@ -3265,8 +3388,27 @@ fn launch_as(
     pass
 }
 
+/// Use the selected Ely.by profile's name as the native client's offline-name fallback.
+/// Older native/imported clients can read HORIZON_PLAYER_NAME even when they cannot parse
+/// the Ely.by session file. The account is the one carried by this launch, not accounts.json's
+/// potentially different global selection.
+fn add_ely_player_name_env(
+    env: &mut Vec<(&'static str, String)>,
+    account: Option<&Account>,
+) {
+    if let Some(account) = account.filter(|account| account.is_ely()) {
+        env.push(("HORIZON_PLAYER_NAME", account.name.clone()));
+    }
+}
+
 /// The game's session files for a launch that passed the gate.
 fn session_file(game_home: &Path, pass: Launch, env: Vec<(&'static str, String)>) -> GameSession {
+    // Older native/imported clients may not understand Ely.by session files yet, but
+    // they already support HORIZON_PLAYER_NAME for the local player identity.
+    // Derive it from this launch's actual account (not the globally selected account),
+    // so `play --account` and account switching stay correct.
+    let mut env = env;
+    add_ely_player_name_env(&mut env, pass.session.as_ref().map(|(account, _)| account));
     let mut out = GameSession {
         env,
         offline: pass.offline,
@@ -3458,6 +3600,17 @@ fn java_player_with(
     store: &dyn SecretStore,
     accounts: &mut Accounts,
 ) -> Result<crate::java_launch::Player, String> {
+    if accounts.selected().is_some_and(Account::is_ely) {
+        let pass = launch_for_game(ep, client_id, store, accounts).map_err(|e| e.to_string())?;
+        let (account, secrets) = pass.session.ok_or_else(|| NoOwner::default().to_string())?;
+        return Ok(crate::java_launch::Player {
+            ely: true,
+            uuid: account.profile_uuid().to_owned(),
+            name: account.name,
+            token: secrets.minecraft_token,
+            xuid: String::new(),
+        });
+    }
     let pass = launch(ep, client_id, store, accounts).map_err(|e| e.to_string())?;
     let kept = || {
         let order = accounts.selected().into_iter().chain(&accounts.accounts);
@@ -3471,6 +3624,7 @@ fn java_player_with(
         .or_else(kept)
         .ok_or_else(|| NoOwner::default().to_string())?;
     Ok(crate::java_launch::Player {
+        ely: false,
         name: account.name,
         uuid: account.uuid,
         token: secrets.minecraft_token,

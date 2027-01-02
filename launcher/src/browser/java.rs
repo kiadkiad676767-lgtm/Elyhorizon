@@ -1,4 +1,4 @@
-//! Java mods (Fabric, NeoForge, Forge) from the browser (docs/mod-browser.md). Horizon doesn't
+//! Java mods (Fabric, NeoForge, Forge) from the browser (docs/mod-browser.md). KNG Client doesn't
 //! run their code; it ports what they carry (blocks, items, recipes, loot, tags, worldgen) with
 //! `horizon-port-pack`. Before a mod is offered for install its jar is downloaded (checked as
 //! every download is), carried over and its classes read (`horizon_port_pack::check`): the
@@ -131,7 +131,7 @@ pub fn check_project(
         .ok_or_else(|| match versions.iter().find_map(Version::why_blocked) {
             Some(why) => format!("{} can't be downloaded from here: {why}", project.title),
             None => format!(
-                "{} has no Fabric, NeoForge or Forge version Horizon can port.",
+                "{} has no Fabric, NeoForge or Forge version KNG Client can port.",
                 project.title
             ),
         })?;
@@ -212,7 +212,12 @@ pub fn set_all_enabled(home: &Path, ids: &[&str], on: bool) -> Result<(), String
 }
 
 pub(super) fn settings(home: &Path, ids: &[&str], enable: Option<&str>) -> Result<String, String> {
-    let text = mods_list_checked(home)?;
+    let path = home.join(MODS_LIST);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
     let keys: Vec<String> = ids.iter().map(|id| format!("mod.{id}")).collect();
     let mut lines: Vec<String> = text
         .lines()
@@ -224,31 +229,6 @@ pub(super) fn settings(home: &Path, ids: &[&str], enable: Option<&str>) -> Resul
         .collect();
     if let Some(id) = enable {
         lines.push(format!("mod.{id}:true"));
-    }
-    let mut out = lines.join("\n");
-    if !out.is_empty() {
-        out.push('\n');
-    }
-    Ok(out)
-}
-
-/// Produces the new `horizon-mods.txt` content after applying multiple `(mod_id, enabled)` changes
-/// at once, preserving unrelated lines.
-pub(super) fn settings_many(home: &Path, changes: &[(&str, bool)]) -> Result<String, String> {
-    let text = mods_list_checked(home)?;
-    let keys: Vec<String> = changes.iter().map(|(id, _)| format!("mod.{id}")).collect();
-    let mut lines: Vec<String> = text
-        .lines()
-        .filter(|l| {
-            l.split_once(':')
-                .is_none_or(|(k, _)| !keys.iter().any(|key| k.trim() == key))
-        })
-        .map(str::to_owned)
-        .collect();
-    for &(id, on) in changes {
-        if on {
-            lines.push(format!("mod.{id}:true"));
-        }
     }
     let mut out = lines.join("\n");
     if !out.is_empty() {

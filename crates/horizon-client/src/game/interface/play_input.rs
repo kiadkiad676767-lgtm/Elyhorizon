@@ -319,24 +319,9 @@ impl Game<'_> {
         pressed: bool,
         repeat: bool,
     ) -> Result<()> {
-        // The Extras shader pack key (`shaderPackKey`) is Horizon's own binding, read
-        // from the physical key before translation: comparing it with the translated
-        // key would fire it for a press of the key its key was rebound from. A held
-        // key's repeats do not toggle again. It is not swallowed: a key it shares with
-        // a mapping still drives that mapping, as `key.fullbright` does.
-        if pressed && !repeat {
-            self.pressed_in_play(Played::KeyboardMouse);
-            if let Some(name) = horizon_client::keybinds::key_name(key) {
-                self.shader_pack_key_press(name);
-            }
+        if self.right_shift_modules_key(key, pressed, repeat)? {
+            return Ok(());
         }
-        // This path translates virtual keys as well. Keep ownership so that
-        // a stop, timeout or cancelled task releases every virtual mapping.
-        let source = if self.options.agent_session.is_some() {
-            Source::Agent
-        } else {
-            Source::Keyboard
-        };
         for mapped in self.settings.keys.translate_all(key) {
             match mapped {
                 Ok(k) => {
@@ -398,24 +383,10 @@ impl Game<'_> {
         raw: KeyCode,
         source: Source,
     ) -> Result<()> {
-        // A physical press that reaches a mapping this way (the window mouse path for a
-        // button bound to a key) says what plays, as `mapped_key_event` records for keys.
-        // Pad and repeated/agent presses are not the keyboard's.
-        if pressed && !repeat && matches!(source, Source::Keyboard) {
-            self.pressed_in_play(Played::KeyboardMouse);
+        if raw == KeyCode::ShiftRight {
+            self.right_shift_modules_key(raw, pressed, repeat)?;
+            return Ok(());
         }
-        self.dispatch_mapped_key(key, pressed, repeat, raw, source)
-            .map(|_| ())
-    }
-
-    fn dispatch_mapped_key(
-        &mut self,
-        key: KeyCode,
-        pressed: bool,
-        repeat: bool,
-        raw: KeyCode,
-        source: Source,
-    ) -> Result<bool> {
         if self.screen == Screen::Playing && self.replay.playing() {
             if !pressed {
                 self.keys.release(&key, source);

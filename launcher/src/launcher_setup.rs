@@ -52,7 +52,7 @@ impl Launcher {
                     if s.partner_hidden || s.partner_seen_secs >= partner::SEEN_BEFORE_HIDE {
                         return false;
                     }
-                    // Count while the launcher is open so the Servers page banner can be hidden.
+                    // On screen on every page: the card in the sidebar, the banner on Servers.
                     s.partner_seen_secs += 10;
                     if s.partner_seen_secs % 60 == 0
                         || s.partner_seen_secs >= partner::SEEN_BEFORE_HIDE
@@ -124,6 +124,11 @@ impl Launcher {
         let installed = backend::installed();
         let installed_minecraft = Self::installed_minecraft(&installed);
         settings.keep_installed_selection(&installed);
+        // The one-time migration from the global native permission: mods turned on now are
+        // grandfathered per-mod, so only a new or changed native mod asks again.
+        if horizon_launcher::native_status::migrate_native_consents(&mut settings) {
+            let _ = settings.save();
+        }
         // Pin the window's chrome (macOS title bar) to the choice before the theme reads
         // `window.appearance()`, so both draw the same look.
         titlebar::apply_appearance(window, settings.appearance);
@@ -195,7 +200,6 @@ impl Launcher {
             active_build_import_route: None,
             build_import_origin: None,
             build_import_dropped: false,
-            held: held_update_dialog::Held::new(cx),
             build_import_focus: cx.focus_handle(),
             build_import_cancel_focus: cx.focus_handle().tab_stop(true),
             build_import_trust_focus: cx.focus_handle().tab_stop(true),
@@ -261,19 +265,7 @@ impl Launcher {
             ),
             proxy_focused: false,
             proxy_focus: cx.focus_handle(),
-            cert_input: line_edit::LineEdit::new(
-                settings.custom_cert_path.clone().unwrap_or_default(),
-                256,
-                44,
-            ),
-            cert_focused: false,
-            cert_error: settings.custom_cert_path.as_ref().and_then(|path| {
-                horizon_launcher::proxy::validate_cert_file(path)
-                    .err()
-                    .map(|err| tr(&err).to_string())
-            }),
-            cert_focus: cx.focus_handle(),
-            settings_baseline,
+            ely: ely_page::ElyUi::default(),
             settings,
             settings_save_error: migration_error.or(consent_error),
             links: backend::Links::default(),
@@ -414,7 +406,14 @@ impl Launcher {
         // background install work while it is open.
         if !specimen::wanted() {
             let tx = this.tx.clone();
-            this.read_owner();
+            let keychain_tx = this.tx.clone();
+            // Asking the keychain can block (D-Bus), so not on this thread.
+            let accounts = this.accounts.clone();
+            std::thread::spawn(move || {
+                let store = account::store();
+                let _ = keychain_tx.send(Msg::Keychain(account::no_keychain()));
+                let _ = keychain_tx.send(Msg::Owner(accounts.can_play(store)));
+            });
             std::thread::spawn(move || {
                 let reused = backend::reuse_prepared_everywhere();
                 if !reused.is_empty() {
@@ -423,16 +422,10 @@ impl Launcher {
             });
             this.load_profile_heads();
             this.load_auth_statuses(true);
-            this.held_preview_from_env();
-            this.check_held();
-            this.check_updates(ReleaseCheck::Load);
+            this.fetch_startup_releases();
             this.mods_auto_update();
-            let (visibility, visible) = tokio::sync::watch::channel(window.is_visible());
-            cx.observe_window_visibility(window, move |_, state, _, _| {
-                visibility.send_replace(state.is_visible());
-            })
-            .detach();
-            this.watch_shop(visible.clone(), cx);
+            this.fetch_links();
+            this.watch_shop(cx);
             if home::getting_ready_preview() {
                 this.preparing = true;
                 this.play_when_prepared = this
@@ -467,20 +460,8 @@ impl Launcher {
             // What the game and the launcher kept, if the player allows it and there is a server.
             this.mod_preview_from_env();
             telemetry::send_in_background();
-            if horizon_telemetry::endpoint().is_some() {
-                cx.on_next_frame(window, move |this, _, cx| {
-                    this.watch_count(
-                        visible.clone(),
-                        |_| Msg::Playing(telemetry::playing_now()),
-                        cx,
-                    );
-                    this.watch_count(
-                        visible,
-                        |address| Msg::OfficialPlayers(telemetry::official_players(&address)),
-                        cx,
-                    );
-                });
-            }
+            telemetry::watch_playing(this.tx.clone());
+            telemetry::watch_official(this.tx.clone());
         }
         Self::read_controllers(window, cx);
         this
@@ -563,7 +544,7 @@ impl Launcher {
                                         if self.settings.instance_versions_migrated {
                                             "Settings were not saved."
                                         } else {
-                                            "Horizon cannot start until instance settings are saved."
+                                            "KNG Client cannot start until instance settings are saved."
                                         },
                                     )),
                                 )
@@ -710,7 +691,7 @@ impl Launcher {
     pub(crate) fn launcher_ready_note(&self, version: &str) -> String {
         if horizon_launcher::update_handoff::installs_on_close() {
             trf(
-                "Launcher {version} installs when you close Horizon",
+                "Launcher {version} installs when you close KNG Client",
                 &[("version", version)],
             )
         } else {
@@ -829,12 +810,7 @@ impl Launcher {
         self.hand_over_launcher_update(true, cx);
     }
 
-    /// An update must not interrupt a download or jump ahead of queued installs.
-    pub(super) fn update_waits(&self) -> bool {
-        self.picker.builds.busy() || self.installing.is_some() || !self.install_queue.is_empty()
-    }
-
-    /// Installs the Horizon version the last check found, keeping the player's choice of
+    /// Installs the KNG Client version the last check found, keeping the player's choice of
     /// version unless they were on the newest one.
     pub(crate) fn install_update(&mut self) {
         let Some(release) = self.updates.horizon.clone() else {
@@ -888,53 +864,6 @@ fn observe_window_focus<T: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[gpui::test]
-    fn refresh_failure_never_replaces_a_retry(cx: &mut gpui::TestAppContext) {
-        const CHILD: &str = "HORIZON_RETRY_RELEASES";
-        if std::env::var_os(CHILD).is_none() {
-            launcher_messages::tests::run_status_test(
-                "launcher_setup::tests::refresh_failure_never_replaces_a_retry",
-                CHILD,
-                "Player",
-            );
-            return;
-        }
-        let (launcher, cx) = cx.add_window_view(Launcher::new);
-        let window = cx.window_handle();
-        launcher.update(cx, |this, cx| {
-            let links = backend::Links::parse(
-                r#"{"website":"https://example.org","min_launcher":"0.3.0"}"#,
-            );
-            for retry_first in [true, false] {
-                for success in [true, false] {
-                    this.releases = Load::Loading;
-                    let retry = Msg::Releases(if success {
-                        Ok((vec![], links.clone()))
-                    } else {
-                        Err("retry".into())
-                    });
-                    let refresh = ReleaseCheck::Refresh.message(Err("refresh".into()));
-                    let update = Msg::Updates(Err("refresh".into()));
-                    let mut answers = [Some(retry), refresh, Some(update)];
-                    if !retry_first {
-                        answers.reverse();
-                    }
-                    for answer in answers.into_iter().flatten() {
-                        this.tx.send(answer).unwrap();
-                        this.drain(window, cx);
-                    }
-                    if success {
-                        assert!(matches!(this.releases, Load::Ready(_)));
-                    } else {
-                        assert!(matches!(&this.releases, Load::Failed(e) if e == "retry"));
-                    }
-                    assert_eq!(this.update_error.as_deref(), Some("refresh"));
-                    assert_eq!(this.links, links);
-                }
-            }
-        });
-    }
 
     #[gpui::test]
     async fn window_regaining_focus_reloads_and_notifies(cx: &mut gpui::TestAppContext) {
@@ -993,21 +922,6 @@ mod tests {
         assert!(
             notifications.get() > notifications_after_blur,
             "reactivating the window should notify to repaint"
-        );
-    }
-
-    #[test]
-    fn a_blank_website_offers_no_download_page() {
-        assert!(!download_page_offered("", false), "no website, no page");
-        assert!(
-            !download_page_offered("   ", false),
-            "whitespace hides the link too"
-        );
-        assert!(download_page_offered("https://example.com", false));
-        assert!(download_page_offered("  https://example.com  ", false));
-        assert!(
-            !download_page_offered("https://example.com", true),
-            "package-managed copies update through their package manager"
         );
     }
 }

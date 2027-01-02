@@ -1,7 +1,8 @@
-//! Sculk, a server host that sponsors Horizon (Ludovic, 2026-10-26): its wide banner on the Servers
-//! page. The picture is in the binary, never fetched; a click opens Sculk's page in the browser.
-//! A "Partner" label above it says it is an ad. After `SEEN_BEFORE_HIDE` seconds on screen a "Hide"
-//! appears, and hiding it puts it away for good.
+//! Sculk, a server host that sponsors KNG Client (Ludovic, 2026-10-26): its wide banner on the Servers
+//! page, and a card made for the sidebar on the other pages, where the banner's baked-in text was too
+//! small to read. The pictures are in the binary, never fetched; a click opens Sculk's page in the
+//! browser. A "Partner" label above each says it is an ad. After `SEEN_BEFORE_HIDE` seconds on screen
+//! a "Hide" appears on either, and hiding one hides both for good.
 use crate::theme::Theme;
 use gpui::{div, img, prelude::*, px, ClickEvent, Div, Image, ImageFormat, Stateful};
 use std::sync::{Arc, LazyLock};

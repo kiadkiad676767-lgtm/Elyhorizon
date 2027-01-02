@@ -229,7 +229,7 @@ impl Launcher {
             )
     }
 
-    /// The sidebar, from the top of the window: the wordmark, Horizon and the imported modpacks,
+    /// The sidebar, from the top of the window: the wordmark, KNG Client and the imported modpacks,
     /// the player's servers, then the launcher's own update, the community links and its version.
     pub(crate) fn sidebar(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
@@ -443,7 +443,7 @@ impl Launcher {
                 .child(
                     shell::text(theme::night::TITLE, shell::c(n.ink))
                         .font_family(theme::DISPLAY_FONT)
-                        .child(tr("Horizon Launcher")),
+                        .child(tr("KNG Client")),
                 )
         });
         crate::pad_nav::viewport_scope(

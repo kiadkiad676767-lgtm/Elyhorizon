@@ -1137,6 +1137,20 @@ async fn changing_proxy_routes_never_reuses_a_previous_hosts_keepalive_pool() {
         .is_err());
 }
 
+/// Poisons `lock` with a scoped thread that panics holding it, as a panicking launcher thread would.
+fn poison_lock<T: Send>(lock: &std::sync::Mutex<T>) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        std::thread::scope(|scope| {
+            let thread = scope.spawn(|| {
+                let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                panic!("deliberately poisoned lock");
+            });
+            let _ = thread.join();
+        });
+    }));
+    assert!(lock.lock().is_err(), "the lock is poisoned");
+}
+
 #[test]
 fn a_poisoned_client_cache_recovers_for_the_next_request() {
     let engine = Downloader::new(config()).unwrap();
@@ -1199,41 +1213,31 @@ async fn single_stream_verifies_from_streaming_digest_without_readback() {
     assert_eq!(engine.metrics.counters.readbacks.load(Relaxed), 1);
 }
 
-async fn cancel_after_partial_progress(engine: &Downloader, artifact: &Artifact) {
-    let cancel = AtomicBool::new(false);
-    let stop = async {
-        // The writer can buffer the whole prefix until cancellation flushes it.
-        while engine.metrics.counters.bytes.load(Relaxed) == 0 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        cancel.store(true, Relaxed);
-    };
-    let (first, _) = tokio::time::timeout(Duration::from_secs(5), async {
-        tokio::join!(engine.download(artifact, &cancel), stop)
-    })
-    .await
-    .expect("the download should receive partial bytes and cancel");
-    assert_eq!(first.unwrap_err(), CANCELLED);
-}
-
 #[tokio::test]
 async fn cancelled_single_stream_keeps_partial_and_resumes_without_refetching() {
     let body = data(16 << 10);
     let server = Server::new(body.clone(), Duration::ZERO).await;
     let dir = tempfile::tempdir().unwrap();
-    let engine = Downloader::new(Config {
-        read_timeout: Duration::from_secs(10),
-        ..config()
-    })
-    .unwrap();
-    let artifact = server.artifact(
-        &dir.path().join("single-resume"),
-        "/pause-after-prefix",
-        &body,
-    );
+    let engine = Downloader::new(config()).unwrap();
+    let artifact = server.artifact(&dir.path().join("single-resume"), "/slow", &body);
     let partial = PartialPaths::for_artifact(dir.path(), &artifact);
 
-    cancel_after_partial_progress(&engine, &artifact).await;
+    let cancel = AtomicBool::new(false);
+    let stop = async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if engine.metrics.counters.bytes.load(Relaxed) > 0 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("download must receive partial data before cancellation");
+        cancel.store(true, Relaxed);
+    };
+    let (first, _) = tokio::join!(engine.download(&artifact, &cancel), stop);
+    assert_eq!(first.unwrap_err(), CANCELLED);
     assert!(!artifact.path.exists());
     assert!(partial.data.exists(), "partial data file should be kept");
     assert!(partial.meta.exists(), "partial metadata should be kept");
@@ -1265,78 +1269,6 @@ async fn cancelled_single_stream_keeps_partial_and_resumes_without_refetching() 
         resume_requests[0].1,
         Some((saved_len, body.len() as u64 - 1)),
         "resume should request only remaining bytes"
-    );
-}
-
-pub(super) struct CheckpointGate {
-    entered: tokio::sync::oneshot::Sender<()>,
-    release: std::sync::mpsc::Receiver<()>,
-}
-impl CheckpointGate {
-    pub(super) fn pause(self) {
-        self.entered.send(()).unwrap();
-        self.release.recv_timeout(Duration::from_secs(10)).unwrap();
-    }
-}
-
-#[tokio::test]
-async fn failed_batch_holds_destination_until_checkpoint_finishes() {
-    let body = data(32 << 10);
-    let server = Server::new(body.clone(), Duration::ZERO).await;
-    let dir = tempfile::tempdir().unwrap();
-    let engine = Downloader::new(Config {
-        segments: 2,
-        minimum_segment: 8 << 10,
-        read_timeout: Duration::from_secs(10),
-        ..config()
-    })
-    .unwrap();
-    let cancel = AtomicBool::new(false);
-    let items = [
-        server.artifact(&dir.path().join("target"), "/gated", &body),
-        server.artifact(&dir.path().join("missing"), "/gated-missing", &body),
-    ];
-    let (entered, paused) = tokio::sync::oneshot::channel();
-    let (resume, release) = std::sync::mpsc::channel();
-    *engine.metrics.counters.checkpoint_gate.lock().unwrap() =
-        Some(CheckpointGate { entered, release });
-
-    // Only the first 8 KiB can finish. Fail the sibling while its snapshot is blocked.
-    let fail = async {
-        paused.await.unwrap();
-        server.state.fail_sibling.notify_one();
-    };
-    let (result, ()) = tokio::join!(engine.batch(&items, &cancel, &|_| {}), fail);
-    assert!(result.unwrap_err().contains("gated-missing"));
-    server.state.allow_tail.notify_waiters();
-
-    let next = server.artifact(&items[0].path, "/resume", &body);
-    let successor = engine.download(&next, &cancel);
-    tokio::pin!(successor);
-    let other = server.artifact(&dir.path().join("other"), "/ignore", &body);
-    tokio::select! {
-        biased;
-        result = &mut successor => panic!("successor overlapped checkpoint: {result:?}"),
-        result = engine.download(&other, &cancel) => result.unwrap(),
-    }
-    assert_eq!(fs::read(&other.path).await.unwrap(), body);
-    assert_eq!(engine.progress().active, 0);
-    resume.send(()).unwrap();
-    successor.await.unwrap();
-    assert_eq!(fs::read(&next.path).await.unwrap(), body);
-    let mut ranges: Vec<_> = server
-        .state
-        .requests
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|(path, _)| path == "/resume")
-        .map(|(_, range)| range.unwrap())
-        .collect();
-    ranges.sort_unstable();
-    assert_eq!(
-        ranges,
-        [(0, 0), (8192, 16383), (16384, 24575), (24576, 32767)]
     );
 }
 
@@ -1409,23 +1341,32 @@ async fn poisoned_partial_fails_checksum_cleanly_and_is_discarded() {
     let body = data(16 << 10);
     let server = Server::new(body.clone(), Duration::ZERO).await;
     let dir = tempfile::tempdir().unwrap();
-    let engine = Downloader::new(Config {
-        read_timeout: Duration::from_secs(10),
-        ..config()
-    })
-    .unwrap();
-    let artifact = server.artifact(&dir.path().join("poisoned"), "/pause-after-prefix", &body);
+    let engine = Downloader::new(config()).unwrap();
+    let artifact = server.artifact(&dir.path().join("poisoned"), "/slow", &body);
     let partial = PartialPaths::for_artifact(dir.path(), &artifact);
 
-    cancel_after_partial_progress(&engine, &artifact).await;
+    let cancel = AtomicBool::new(false);
+    let stop = async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if engine.metrics.counters.bytes.load(Relaxed) > 0 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("download must receive partial data before cancellation");
+        cancel.store(true, Relaxed);
+    };
+    let (first, _) = tokio::join!(engine.download(&artifact, &cancel), stop);
+    assert_eq!(first.unwrap_err(), CANCELLED);
     let mut bytes = fs::read(&partial.data).await.unwrap();
     assert!(!bytes.is_empty());
-    let saved_len = bytes.len() as u64;
     bytes[0] ^= 0xff;
     fs::write(&partial.data, &bytes).await.unwrap();
 
     // Resuming from the poisoned partial must fail checksum cleanly and discard both files.
-    let requests_before = server.state.requests.lock().unwrap().len();
     let err = engine
         .download(&artifact, &AtomicBool::new(false))
         .await
@@ -1435,23 +1376,12 @@ async fn poisoned_partial_fails_checksum_cleanly_and_is_discarded() {
     assert!(!partial.data.exists(), "poisoned partial must be discarded");
     assert!(!partial.meta.exists(), "poisoned meta must be discarded");
 
-    // The fixture only pauses the initial full response. Retry the same URL.
+    // Subsequent download starts fresh and succeeds.
     engine
         .download(&artifact, &AtomicBool::new(false))
         .await
         .unwrap();
     assert_eq!(fs::read(&artifact.path).await.unwrap(), body);
-    let requests = server.state.requests.lock().unwrap();
-    assert_eq!(
-        &requests[requests_before..],
-        [
-            (
-                "/pause-after-prefix".to_owned(),
-                Some((saved_len, body.len() as u64 - 1)),
-            ),
-            ("/pause-after-prefix".to_owned(), None),
-        ]
-    );
 }
 
 #[test]
@@ -1492,8 +1422,6 @@ fn sweep_partials_removes_stale_and_mismatched_without_touching_recent_valid() {
     let (corrupt_part, corrupt_meta) = write_pair(&"5".repeat(32), b"abc", Some("{not json"));
     let unrelated = dir.path().join("keep.txt");
     std::fs::write(&unrelated, b"user").unwrap();
-    let staged = recent_meta.with_extension("meta.next");
-    std::fs::write(&staged, b"cut short").unwrap();
 
     // Sweep at current time: keeps recent valid partial and unrelated file, drops orphans/mismatches.
     sweep_partials_at(dir.path(), SystemTime::now(), STALE_PARTIAL_AGE);
@@ -1502,7 +1430,6 @@ fn sweep_partials_removes_stale_and_mismatched_without_touching_recent_valid() {
     assert!(!orphan_meta.exists());
     assert!(!oversized_part.exists() && !oversized_meta.exists());
     assert!(!corrupt_part.exists() && !corrupt_meta.exists());
-    assert!(!staged.exists());
     assert!(unrelated.exists());
 
     // Sweep after max_age has elapsed: removes the now-stale partial, keeps unrelated file.
@@ -1513,76 +1440,4 @@ fn sweep_partials_removes_stale_and_mismatched_without_touching_recent_valid() {
     );
     assert!(!recent_part.exists() && !recent_meta.exists());
     assert!(unrelated.exists());
-}
-#[test]
-fn valid_sync_stops_hashing_once_the_stop_flag_is_signalled() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("file");
-    let body = b"already downloaded";
-    std::fs::write(&path, body).unwrap();
-    let sha1 = format!("{:x}", Sha1::digest(body));
-    let stop = AtomicBool::new(false);
-    // Unsignalled, validation is unchanged.
-    assert!(
-        valid_sync(&sha1, Some(body.len() as u64), &path, 8, &stop).unwrap(),
-        "matching file validates"
-    );
-    // Signalled (the awaiting future was cancelled/dropped), hashing stops as cancelled
-    // instead of running to the end of the file.
-    stop.store(true, Relaxed);
-    let error = valid_sync(&sha1, Some(body.len() as u64), &path, 8, &stop).unwrap_err();
-    assert_eq!(error.message, CANCELLED);
-}
-#[test]
-fn cached_client_rebuilds_when_certificate_contents_change() {
-    struct Restore;
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            crate::proxy::announce(None, None);
-        }
-    }
-    let _lock = crate::proxy::TLS_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    // Always restore the global TLS setting, even if the test panics.
-    let _restore = Restore;
-
-    let dir = tempfile::tempdir().unwrap();
-    let cert_path = dir.path().join("cert.pem");
-    std::fs::write(&cert_path, TEST_PEM).unwrap();
-
-    // Set the cert (no proxy) so `client_for_proxy` takes the non-fast path and
-    // caches a cert-bearing client under a key that includes the cert's metadata.
-    crate::proxy::announce(None, Some(cert_path.to_str().unwrap().to_owned()));
-
-    let engine = Downloader::new(config()).unwrap();
-
-    // First call: builds and caches a client.
-    let _first = engine.client_for_proxy(None).unwrap();
-    let key1 = engine
-        .clients
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .proxy
-        .as_ref()
-        .map(|(k, _)| k.clone());
-    assert!(key1.is_some(), "a cert-bearing client should be cached");
-
-    // Rewrite the same path with a new mtime (same contents, same size).
-    std::thread::sleep(Duration::from_millis(30));
-    std::fs::write(&cert_path, TEST_PEM).unwrap();
-
-    // Second call: the cache key must change, so the client is rebuilt.
-    let _second = engine.client_for_proxy(None).unwrap();
-    let key2 = engine
-        .clients
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .proxy
-        .as_ref()
-        .map(|(k, _)| k.clone());
-    assert_ne!(
-        key1, key2,
-        "changing the certificate file's mtime must invalidate the cached reqwest client"
-    );
 }

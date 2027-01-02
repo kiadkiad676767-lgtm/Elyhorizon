@@ -412,14 +412,26 @@ impl Title {
         match &self.mode {
             Mode::Main => {
                 phases(crate::screen_draw::RenderPhase::Background, batch);
-                if self.title_banner_mode.get().active()
-                    && crate::options_ui::HORIZON_EXTRAS.load(std::sync::atomic::Ordering::Relaxed)
-                {
-                    self.draw_main_logo(atlas, batch, w, h, cursor);
-                } else {
-                    self.pause_edition_timer();
-                    draw_logo(atlas, batch, w);
+                batch.fill(atlas, 0.0, 0.0, w, h, rgba(5, 5, 7, 168));
+                let menu_y = (h / 4.0).floor() + 36.0;
+                let panel = [(w / 2.0).floor() - 108.0, menu_y, 216.0, 132.0];
+                batch.fill(
+                    atlas,
+                    panel[0],
+                    panel[1],
+                    panel[2],
+                    panel[3],
+                    rgba(8, 8, 10, 232),
+                );
+                for [x, y, width, height] in [
+                    [panel[0], panel[1], panel[2], 1.0],
+                    [panel[0], panel[1] + panel[3] - 1.0, panel[2], 1.0],
+                    [panel[0], panel[1], 1.0, panel[3]],
+                    [panel[0] + panel[2] - 1.0, panel[1], 1.0, panel[3]],
+                ] {
+                    batch.fill(atlas, x, y, width, height, rgba(215, 174, 73, 180));
                 }
+                draw_logo(atlas, batch, w);
                 if let Some(splash) = self.splash_text(hide_splash) {
                     let tw = HudBatch::text_width(atlas, splash);
                     let start = batch.vertices.len();
@@ -447,8 +459,12 @@ impl Title {
                         ];
                     }
                 }
-                let version = format!("Horizon {} (Rust)", horizon_core::VANILLA_VERSION);
-                batch.text(atlas, &version, 2.0, h - 10.0, u32::MAX, true);
+                let version = format!(
+                    "{} {} (Rust)",
+                    lang::get("king.client.name"),
+                    horizon_core::VANILLA_VERSION
+                );
+                batch.text(atlas, &version, 2.0, h - 10.0, 0xFFD7AE49, true);
                 // A nightly names its build in the top-left corner, the one spot no button reaches at any GUI
                 // scale, so screenshots and reports say which build they come from.
                 if let Some(nightly) = horizon_core::release::nightly_label() {
@@ -1058,22 +1074,56 @@ impl Title {
             }
             let is_focused = self.focused_button == Some(b.id);
             let hover = b.enabled && (inside || is_focused);
-            let sprite = if !b.enabled {
-                "gui/sprites/widget/button_disabled"
-            } else if hover {
-                "gui/sprites/widget/button_highlighted"
-            } else {
-                "gui/sprites/widget/button"
-            };
-            // `Button.extractContents`: `blitSprite` with the sprite's own `gui.scaling`, so
-            // a pack's button of another size (a 20x20 nine-slice) draws as it does on the
-            // other screens.
-            crate::ui::nine_slice(batch, atlas, sprite, b.x, b.y, b.w, 20.0, u32::MAX);
-            let color = if b.enabled {
+            let king_main_menu = matches!(&self.mode, Mode::Main);
+            let primary = king_main_menu && b.id == 1;
+            let color = if king_main_menu {
+                if !b.enabled {
+                    rgba(145, 145, 145, 255)
+                } else if primary {
+                    0xFF101012
+                } else {
+                    0xFFF1E9D6
+                }
+            } else if b.enabled {
                 u32::MAX
             } else {
                 rgba(160, 160, 160, 255)
             };
+            if king_main_menu {
+                let fill = if primary {
+                    if hover { 0xFFE5C66F } else { 0xFFD7AE49 }
+                } else if hover {
+                    rgba(56, 44, 21, 255)
+                } else {
+                    rgba(18, 17, 16, 255)
+                };
+                let edge = if b.enabled {
+                    rgba(215, 174, 73, if hover { 255 } else { 190 })
+                } else {
+                    rgba(110, 100, 80, 180)
+                };
+                batch.fill(atlas, b.x, b.y, b.w, 20.0, fill);
+                for [x, y, width, height] in [
+                    [b.x, b.y, b.w, 1.0],
+                    [b.x, b.y + 19.0, b.w, 1.0],
+                    [b.x, b.y, 1.0, 20.0],
+                    [b.x + b.w - 1.0, b.y, 1.0, 20.0],
+                ] {
+                    batch.fill(atlas, x, y, width, height, edge);
+                }
+            } else {
+                let sprite = if !b.enabled {
+                    "gui/sprites/widget/button_disabled"
+                } else if hover {
+                    "gui/sprites/widget/button_highlighted"
+                } else {
+                    "gui/sprites/widget/button"
+                };
+                // `Button.extractContents`: `blitSprite` with the sprite's own `gui.scaling`, so
+                // a pack's button of another size (a 20x20 nine-slice) draws as it does on the
+                // other screens.
+                crate::ui::nine_slice(batch, atlas, sprite, b.x, b.y, b.w, 20.0, u32::MAX);
+            }
             if let Some((icon, size)) = b.icon {
                 // CenteredIcon divides the button and sprite sizes separately:
                 // a 15px icon in a 20px button starts at 10 - 7 = 3, not 2.

@@ -1,6 +1,5 @@
 //! Downloads that reach the game folder only when their checksum matches the source's.
 use super::{plain_name, FileRef};
-use crate::download_retry::Failure;
 use crate::i18n::trf;
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
@@ -9,8 +8,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /// Hosts a file may come from: Modrinth's and CurseForge's file servers, and the release assets
-/// of Horizon's registry (and, see [`github_release_asset`], of the repository a registry entry
-/// names), besides the bases of Horizon's signed registry list for a registry file ([`fetch_from`]).
+/// of KNG Client's registry (and, see [`github_release_asset`], of the repository a registry entry
+/// names), besides the bases of KNG Client's signed registry list for a registry file ([`fetch_from`]).
 const HOSTS: [&str; 4] = [
     "https://cdn.modrinth.com/",
     "https://edge.forgecdn.net/",
@@ -86,7 +85,7 @@ pub(super) fn refuse_from(file: &FileRef, listed: &dyn Fn(&str) -> bool) -> Opti
         && !github_release_asset(&file.url)
     {
         return Some(format!(
-            "{} isn't on Modrinth's, CurseForge's or Horizon's file servers, or a GitHub release.",
+            "{} isn't on Modrinth's, CurseForge's or KNG Client's file servers, or a GitHub release.",
             file.url
         ));
     }
@@ -177,32 +176,27 @@ pub(super) fn save_from_anywhere(
     loop {
         let n = reader
             .read(&mut buf)
-            .map_err(|e| Failure::Interrupted(format!("Download interrupted: {e}")))?;
+            .map_err(|e| format!("Download interrupted: {e}"))?;
         if n == 0 {
             break;
         }
         done += n as u64;
         if done > MAX || (file.size > 0 && done > file.size) {
-            return Err(Failure::Refused(
-                "The download is larger than its source says.".to_string(),
-            ));
+            return Err("The download is larger than its source says.".to_string());
         }
         hasher.update(&buf[..n]);
         out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
         progress(done as f32 / file.size.max(1) as f32);
     }
     if file.size > 0 && done != file.size {
-        return Err(Failure::Interrupted(format!(
-            "Got {done} bytes of {}.",
-            file.size
-        )));
+        return Err(format!("Got {done} bytes of {}.", file.size));
     }
     let got = hasher.hex();
     if !got.eq_ignore_ascii_case(want) {
-        return Err(Failure::Refused(format!(
+        return Err(format!(
             "The {algo} checksum doesn't match: the file isn't the one its source lists. \
              Nothing was installed."
-        )));
+        ));
     }
     out.sync_all().map_err(|e| e.to_string())?;
     part.persist(&target)
@@ -248,20 +242,18 @@ pub(crate) fn fetch_from(
     let mut response = None;
     for _ in 0..=5 {
         if !crate::proxy::secure_url(&current) {
-            return Err(trf("{url} must use HTTPS", &[("url", current.as_str())]).into());
+            return Err(trf("{url} must use HTTPS", &[("url", current.as_str())]));
         }
         let answer = agent(&current).get(&current).call().map_err(|e| match e {
-            ureq::Error::Status(code, _) => {
-                Failure::Http(code, format!("{current} answered {code}."))
-            }
-            ureq::Error::Transport(t) => Failure::Offline(format!("No connection: {t}")),
+            ureq::Error::Status(code, _) => format!("{current} answered {code}."),
+            ureq::Error::Transport(t) => format!("No connection: {t}"),
         })?;
         if (300..400).contains(&answer.status()) {
             let Some(location) = answer.header("Location").map(str::to_owned) else {
-                return Err(format!("{current} answered {}.", answer.status()).into());
+                return Err(format!("{current} answered {}.", answer.status()));
             };
             let Some(target) = crate::proxy::redirect_target(&current, &location) else {
-                return Err(format!("{current} answered {}.", answer.status()).into());
+                return Err(format!("{current} answered {}.", answer.status()));
             };
             current = target;
             continue;
@@ -270,7 +262,7 @@ pub(crate) fn fetch_from(
         break;
     }
     let Some(response) = response else {
-        return Err(format!("{} redirected too many times.", file.url).into());
+        return Err(format!("{} redirected too many times.", file.url));
     };
     save_from_anywhere(file, response.into_reader(), folder, progress)
 }
@@ -293,25 +285,6 @@ mod tests {
             primary: true,
         };
         let error = fetch_from(&file, Path::new("unused"), &|_| true, &|_| {}).unwrap_err();
-        let message = String::from(error);
-        assert!(message.contains("HTTPS"), "{message}");
-    }
-
-    #[test]
-    fn a_missing_or_wrong_file_is_an_answer_and_an_outage_is_not() {
-        let url = "https://cdn.example/mod.hmod";
-        for (code, open) in [
-            (503, true),
-            (429, true),
-            (408, true),
-            (404, false),
-            (451, false),
-        ] {
-            let error = Failure::Http(code, format!("{url} answered {code}."));
-            assert_eq!(error.unanswered(), open, "{code}");
-        }
-        assert!(Failure::Offline("No connection: timed out".into()).unanswered());
-        assert!(Failure::Interrupted("Got 1 bytes of 20.".into()).unanswered());
-        assert!(!Failure::Refused("The SHA-256 checksum doesn't match".into()).unanswered());
+        assert!(error.contains("HTTPS"), "{error}");
     }
 }

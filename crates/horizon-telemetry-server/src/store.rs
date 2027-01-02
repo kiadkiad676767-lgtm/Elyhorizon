@@ -423,12 +423,8 @@ impl Store {
         let mut deleted = tx.execute("DELETE FROM perf WHERE install = ?1", [install])?;
         deleted += tx.execute("DELETE FROM reports WHERE install = ?1", [install])?;
         tx.execute("DELETE FROM install_secrets WHERE install = ?1", [install])?;
-        // The summaries are rebuilt before the delete commits, so a successful response cannot
-        // leave the install's ID in a summary and a failure leaves the rows and proof to retry.
-        for day in days {
-            Self::rebuild_day(&tx, day)?;
-        }
         tx.commit()?;
+        self.rebuild_dirty()?;
         Ok(Deleted::Gone(deleted))
     }
 
@@ -455,16 +451,11 @@ impl Store {
             [],
         )?;
         // A hash with no rows left protects nothing (its install can register fresh).
-        tx.execute(
+        self.db.execute(
             "DELETE FROM install_secrets WHERE install NOT IN (SELECT install FROM perf)
              AND install NOT IN (SELECT install FROM reports)",
             [],
         )?;
-        tx.execute(
-            "DELETE FROM perf_summary_dirty WHERE day < ?1",
-            [oldest_day],
-        )?;
-        tx.commit()?;
         Ok(n)
     }
 
@@ -934,4 +925,111 @@ pub fn inflate(body: &[u8]) -> serde_json::Value {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn digests_of_different_lengths_are_never_equal() {
+        // A length gap of 256 must not truncate away (stored hashes are 32 bytes today, but
+        // the comparison should not rely on that).
+        let short = [7u8; 32];
+        let mut long = vec![7u8; 32 + 256];
+        long[32..].fill(0);
+        assert!(digest_eq(&short, &short));
+        assert!(!digest_eq(&short, &long));
+        assert!(!digest_eq(&long, &short));
+    }
+
+    /// A database from before `perf.slow_frames` gains the column and keeps its sessions.
+    #[test]
+    fn perf_from_before_slow_frames_gains_the_column() {
+        let path = std::env::temp_dir().join(format!(
+            "horizon-telemetry-slow-{}.sqlite",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        {
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch(
+                "CREATE TABLE perf (
+                    install BLOB NOT NULL, day INTEGER NOT NULL, version TEXT NOT NULL, system INTEGER NOT NULL,
+                    render_distance INTEGER NOT NULL, simulation_distance INTEGER NOT NULL, max_fps INTEGER NOT NULL,
+                    vsync INTEGER NOT NULL, fullscreen INTEGER NOT NULL, graphics TEXT NOT NULL,
+                    seconds INTEGER NOT NULL, frames BLOB NOT NULL, ticks BLOB,
+                    peak_ram_mb INTEGER NOT NULL, to_title_ms INTEGER, to_world_ms INTEGER
+                );
+                INSERT INTO perf VALUES (x'00', 1, 'v1', 1, 12, 12, 0, 0, 0, 'fancy', 60, x'00', NULL, 1, NULL, NULL);",
+            )
+            .unwrap();
+        }
+        let path_str = path.to_str().unwrap();
+        let store = Store::open(path_str).unwrap();
+        let old: Option<String> = store
+            .db
+            .query_row("SELECT slow_frames FROM perf", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(old, None, "the old session is kept, with none");
+        drop(store);
+        Store::open(path_str).unwrap(); // a second open adds nothing
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{path_str}{suffix}"));
+        }
+    }
+
+    /// A database from before `systems.extra` opens, keeps its machines' ids and takes new ones.
+    #[test]
+    fn systems_from_before_extra_are_kept() {
+        let path = std::env::temp_dir().join(format!(
+            "horizon-telemetry-migrate-{}.sqlite",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        {
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch(
+                "CREATE TABLE systems (
+                    id INTEGER PRIMARY KEY,
+                    os TEXT NOT NULL, os_version TEXT NOT NULL, arch TEXT NOT NULL, cpu TEXT NOT NULL,
+                    threads INTEGER NOT NULL, ram_gb INTEGER NOT NULL,
+                    gpu TEXT NOT NULL, driver TEXT NOT NULL, backend TEXT NOT NULL,
+                    UNIQUE (os, os_version, arch, cpu, threads, ram_gb, gpu, driver, backend)
+                );
+                INSERT INTO systems VALUES (7, 'linux', 'Fedora 43', 'x86_64', 'Ryzen', 32, 32, 'RTX 4070', '570', 'Vulkan');",
+            )
+            .unwrap();
+        }
+        let path_str = path.to_str().unwrap();
+        let mut store = Store::open(path_str).unwrap();
+        let old: (String, String) = store
+            .db
+            .query_row("SELECT gpu, extra FROM systems WHERE id = 7", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(old, ("RTX 4070".to_owned(), "{}".to_owned()));
+        let s = System {
+            os: "linux".into(),
+            gpu: "RTX 4070".into(),
+            vram_mb: 12288,
+            gpu_kind: "discrete".into(),
+            storage: "nvme".into(),
+            ..System::default()
+        };
+        let tx = store.db.transaction().unwrap();
+        let id = system_id(&tx, &s).unwrap();
+        assert_eq!(system_id(&tx, &s).unwrap(), id, "the same machine once");
+        let extra: String = tx
+            .query_row("SELECT extra FROM systems WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        tx.commit().unwrap();
+        let back: Extra = serde_json::from_str(&extra).unwrap();
+        assert_eq!((back.vram_mb, back.storage.as_str()), (12288, "nvme"));
+        drop(store);
+        Store::open(path_str).unwrap(); // a second open doesn't rebuild again
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{path_str}{suffix}"));
+        }
+    }
+}

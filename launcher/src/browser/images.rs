@@ -21,7 +21,7 @@ const HOSTS: [&str; 6] = [
     "https://files.minecraftforge.net/static/images/",
     "https://media.forgecdn.net/",
     "https://edge.forgecdn.net/",
-    // Horizon's registry's icons on its GitHub Pages.
+    // KNG Client's registry's icons on its GitHub Pages.
     "https://horizon-rust.github.io/horizon-mods/",
 ];
 /// The most an image may weigh before decoding.
@@ -242,37 +242,11 @@ fn store_with_cap(
     // The replaced file's size and the one-time seed, both before the rename overwrites it.
     let old_len = fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
     seeded_total(&folder);
-    // A private temp file with the `.part` suffix (so a crash leftover is pruned
-    // like any other): two fetchers storing this icon at once must not share
-    // one staging file and rename each other's half-written PNG into place,
-    // where it would stay cached instead of being fetched again. The handle is
-    // closed before the encoder reopens the path (a still-open file cannot be
-    // renamed, or written by `save_with_format`, on Windows).
-    let part = tempfile::Builder::new()
-        .prefix("icon-")
-        .suffix(".part")
-        .tempfile_in(&folder)
-        .map_err(|e| format!("{}: {e}", folder.display()))?
-        .into_temp_path();
+    let part = target.with_extension("part");
     scaled
         .save_with_format(&part, image::ImageFormat::Png)
         .map_err(|e| format!("{}: {e}", part.display()))?;
-    // Replacing the cached file can lose a Windows race against another
-    // launcher replacing the same icon at the same moment ("Access is
-    // denied" until their rename lands): a few short retries, then the error.
-    let mut part = part;
-    for attempt in 0..10 {
-        match part.persist(&target) {
-            Ok(()) => break,
-            Err(e) if e.error.kind() == std::io::ErrorKind::PermissionDenied && attempt < 9 => {
-                part = e.path;
-                std::thread::sleep(std::time::Duration::from_millis(10 * (attempt as u64 + 1)));
-            }
-            Err(e) => {
-                return Err(format!("{}: {}", target.display(), e.error));
-            }
-        }
-    }
+    fs::rename(&part, &target).map_err(|e| format!("{}: {e}", target.display()))?;
     let new_len = fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
     add_store_delta(&folder, old_len, new_len);
     prune_if_over(&folder, max_cache);

@@ -1,4 +1,4 @@
-//! Automatic updates of what the browser installed from Horizon's registry (Settings: "Update
+//! Automatic updates of what the browser installed from KNG Client's registry (Settings: "Update
 //! registry mods automatically", on by default): at the launcher's start and before Play, each
 //! installed registry project moves to its newest version for this game ([`Index::installable`]),
 //! checked as an install is. What it never touches:
@@ -509,9 +509,6 @@ fn run_until(
         }
     };
     for entry in list.entries {
-        if stop.load(Ordering::Relaxed) {
-            break;
-        }
         if pending.contains(&entry.project) {
             continue;
         }

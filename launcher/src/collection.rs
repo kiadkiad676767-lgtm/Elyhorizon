@@ -163,7 +163,7 @@ impl Launcher {
 
     /// Whether the question covers the window: not answered for this consent version.
     pub(crate) fn asking_consent(&self) -> bool {
-        self.collection.asking()
+        self.collection.consent.needs_asking()
     }
 
     fn answer_consent(&mut self, choices: Choices) {
@@ -260,10 +260,10 @@ impl Launcher {
             .child(
                 text(theme::HEADING)
                     .text_color(t.ink)
-                    .child(tr("Help make Horizon faster and steadier?")),
+                    .child(tr("Help make KNG Client faster and steadier?")),
             )
             .child(text(theme::UI).text_color(t.muted).child(trf(
-                "Horizon can send a few things to its developers. {opening} Settings can change any of it at any time.",
+                "KNG Client can send a few things to its developers. {opening} Settings can change any of it at any time.",
                 &[("opening", tr(telemetry::OPENING))],
             )))
             .child(

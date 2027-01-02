@@ -39,7 +39,7 @@ pub(super) const TEXTURES: [&str; 24] = [
     "book",
 ];
 
-/// Colours offered as icons: Horizon's accent and a few that sit beside it in both themes.
+/// Colours offered as icons: KNG Client's accent and a few that sit beside it in both themes.
 const COLOURS: [&str; 8] = [
     "#5b3fd6", "#3f7fd6", "#2f9e8f", "#4f9e2f", "#c9a227", "#d9732f", "#c4405a", "#7d7591",
 ];
@@ -55,9 +55,9 @@ pub(super) struct InstanceDialog {
     pub(super) picture: Option<Option<instance_icons::Chosen>>,
     pub(super) error: Option<String>,
     pub(super) busy: bool,
-    /// Horizon, or the Java game it plays.
+    /// KNG Client, or the Java game it plays.
     pub(super) java: new_instance::JavaChoice,
-    /// The Horizon version it keeps (`Instance::version`); None follows the launcher's.
+    /// The KNG Client version it keeps (`Instance::version`); None follows the launcher's.
     pub(super) pin: Option<String>,
     /// The loader logo `picture` was made from, when it was one.
     pub(super) logo: Option<&'static str>,
@@ -303,14 +303,9 @@ impl Launcher {
                         summary.map_or_else(|| tr("Modpack").into(), |p| p.summary()),
                     )
                 }
-                InstanceKind::Pack => (
-                    self.page == Page::Play
-                        && selected.as_ref() == Some(&i.id)
-                        && registry_pack_on_home(&self.instances.list, &i.work).is_some(),
-                    tr("From Horizon's registry").into(),
-                ),
+                InstanceKind::Pack => (false, tr("From KNG Client's registry").into()),
             };
-            // Java instances have nothing of Horizon's to prepare: no state square.
+            // Java instances have nothing of KNG Client's to prepare: no state square.
             let state = (matches!(i.kind, InstanceKind::Default | InstanceKind::Own)
                 && i.java.is_none())
             .then_some(if prepared { t.success } else { t.warn });
@@ -409,7 +404,7 @@ impl Launcher {
             java,
         });
         self.servers.text(Field::InstanceVersion).set(String::new());
-        // A new one starts with the name it would get ("My Horizon"), until the player types one.
+        // A new one starts with the name it would get ("My KNG Client"), until the player types one.
         if !editing_one {
             self.change(|_| {});
         }
@@ -543,7 +538,7 @@ impl Launcher {
         let copy = selected.filter(|_| d.copy);
         // The picture choice this save keeps: once kept, it is no longer an unsaved edit.
         let sent_picture = picture.clone();
-        // The Horizon version is Horizon's instances' alone: a Java one plays its own game.
+        // The KNG Client version is KNG Client's instances' alone: a Java one plays its own game.
         let plays_horizon = d.java.kind == new_instance::NewKind::Horizon;
         // A new Java instance: what it plays, and its name when none is typed.
         let java = (editing.is_none() && d.java.kind != new_instance::NewKind::Horizon)
@@ -700,7 +695,7 @@ impl Launcher {
         let n = t.night;
         let from = self
             .selected_instance()
-            .map_or_else(|| "Horizon".into(), |i| i.name.clone());
+            .map_or_else(|| "KNG Client".into(), |i| i.name.clone());
         let row = |label: &'static str, control: AnyElement| {
             div()
                 .flex()
@@ -803,7 +798,7 @@ impl Launcher {
                     .into_any_element(),
             );
         }
-        // Nothing chosen: the instance's mark (its loader's, Horizon's), when it has one.
+        // Nothing chosen: the instance's mark (its loader's, KNG Client's), when it has one.
         let mark = instance.as_ref().and_then(|i| self.instance_mark(i, 28.));
         tiles.push(
             tile("instance-icon-none".into(), icon.is_none() && !pictured)
@@ -1082,7 +1077,7 @@ impl Launcher {
 }
 
 impl Launcher {
-    /// Delete…, for every instance (and Horizon's own once another instance exists); not while a game runs.
+    /// Delete…, for every instance but KNG Client's own (the game's home); not while a game runs.
     pub(super) fn delete_button(
         &self,
         instance: &Instance,
@@ -1186,15 +1181,9 @@ impl Launcher {
                 }
                 self.instances.confirm_delete = None;
                 self.instances.delete_error = None;
-                let was_selected = self.settings.instance.as_deref() == Some(id)
-                    || (gone.kind == InstanceKind::Default && self.settings.instance.is_none());
-                self.reload_instances();
-                if was_selected {
-                    self.settings.instance = self
-                        .instances
-                        .list
-                        .first()
-                        .and_then(|i| (i.kind != InstanceKind::Default).then(|| i.id.clone()));
+                // Play starts KNG Client again; the window's copy of the settings says so too.
+                if self.settings.instance.as_deref() == Some(id) {
+                    self.settings.instance = None;
                     self.save_settings();
                     // save_settings just reported its own outcome; a failed
                     // store save is separate news (the selection save's

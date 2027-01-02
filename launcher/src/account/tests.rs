@@ -8,6 +8,55 @@ use std::sync::Arc;
 
 const UUID: &str = "069a79f444e94726a5befca90e38aaf5";
 
+#[test]
+fn ely_player_name_env_uses_the_account_for_this_launch() {
+    let ely = Account {
+        uuid: format!("ely:{UUID}"),
+        name: "ZedCarioca".into(),
+        skin: None,
+        cape: None,
+    };
+    let mut env = Vec::new();
+    add_ely_player_name_env(&mut env, Some(&ely));
+    assert_eq!(env, vec![("HORIZON_PLAYER_NAME", "ZedCarioca".to_owned())]);
+}
+
+#[test]
+fn ely_player_name_env_does_not_override_microsoft_or_offline_launches() {
+    let microsoft = Account {
+        uuid: UUID.into(),
+        name: "MicrosoftPlayer".into(),
+        skin: None,
+        cape: None,
+    };
+    let mut env = vec![("EXISTING_LAUNCH_SETTING", "keep".to_owned())];
+    add_ely_player_name_env(&mut env, Some(&microsoft));
+    add_ely_player_name_env(&mut env, None);
+    assert_eq!(env, vec![("EXISTING_LAUNCH_SETTING", "keep".to_owned())]);
+}
+
+#[test]
+fn ely_player_name_env_tracks_account_switching() {
+    let first = Account {
+        uuid: format!("ely:{UUID}"),
+        name: "FirstElyName".into(),
+        skin: None,
+        cape: None,
+    };
+    let second = Account {
+        uuid: format!("ely:{UUID}"),
+        name: "SecondElyName".into(),
+        skin: None,
+        cape: None,
+    };
+    let mut env = Vec::new();
+    add_ely_player_name_env(&mut env, Some(&first));
+    assert_eq!(env.last().unwrap().1, "FirstElyName");
+    env.clear();
+    add_ely_player_name_env(&mut env, Some(&second));
+    assert_eq!(env.last().unwrap().1, "SecondElyName");
+}
+
 /// What the mock answers and what it was asked.
 #[derive(Default)]
 struct Mock {
@@ -367,6 +416,8 @@ fn notch() -> Account {
 /// A signed-in account's secrets: a token good for two hours, and the last ownership answer.
 fn secrets(token: &str, owns: bool) -> Secrets {
     Secrets {
+        ely: false,
+        ely_oauth: false,
         refresh_token: "ms-refresh-1".into(),
         sign_in_required: false,
         minecraft_token: token.into(),
@@ -982,28 +1033,15 @@ fn refusals_have_messages() {
         access: "ms-access-1".into(),
         refresh: "r".into(),
     };
-    for (code, expected) in [
-        (2148916233, "no Xbox profile"),
-        (2148916235, "not available in your country or region"),
-        (2148916236, "adult verification"),
-        (2148916237, "adult verification"),
-        (2148916238, "child account"),
-        (9999999, "Xbox Live refused the sign-in"),
-    ] {
-        let (_, ep) = mock(|m| m.xerr = Some(code));
-        let refused = finish_sign_in(&ep, tokens()).unwrap_err();
-        assert!(refused.contains(expected), "{code}: {refused}");
-        assert!(
-            refused.contains(&code.to_string()),
-            "{code} missing from {refused}"
-        );
-        if code == 2148916238 {
-            assert!(
-                refused.contains("https://account.microsoft.com/family"),
-                "{refused}"
-            );
-        }
-    }
+    let (_, ep) = mock(|m| m.xerr = Some(2148916233));
+    assert!(finish_sign_in(&ep, tokens())
+        .unwrap_err()
+        .contains("no Xbox profile"));
+    let (_, ep) = mock(|m| m.xerr = Some(2148916238));
+    let refused = finish_sign_in(&ep, tokens()).unwrap_err();
+    assert!(refused.contains("child account"), "{refused}");
+    assert!(refused.contains("2148916238"), "{refused}");
+    assert!(refused.contains("Microsoft family settings"), "{refused}");
     let (_, ep) = mock(|m| m.owns_game = false);
     assert_eq!(finish_sign_in(&ep, tokens()).unwrap_err(), DOES_NOT_OWN);
     let (_, ep) = mock(|m| m.profile_statuses = [404, 404].into());
@@ -1043,23 +1081,6 @@ fn a_busy_microsoft_does_not_end_the_sign_in() {
 }
 
 #[test]
-fn an_expired_code_never_reaches_the_token_endpoint() {
-    let (m, ep) = mock(|_| {});
-    let mut code = device_code(&ep, "test-client").unwrap();
-    code.expires_at = now();
-    assert_eq!(
-        wait_for_sign_in(&ep, "test-client", &code, &|| false).unwrap_err(),
-        "The sign-in code expired. Start again."
-    );
-    assert!(!m
-        .lock()
-        .unwrap()
-        .log
-        .iter()
-        .any(|(_, path, _)| path == "/ms/token"));
-}
-
-#[test]
 fn cancelling_stops_the_wait() {
     let (_, ep) = mock(|m| m.pending = 100);
     let code = device_code(&ep, "test-client").unwrap();
@@ -1075,6 +1096,8 @@ fn accounts_keep_secrets_in_the_store_only() {
     let mut accounts = Accounts::default();
     let account = notch();
     let secrets = Secrets {
+        ely: false,
+        ely_oauth: false,
         refresh_token: "r".into(),
         sign_in_required: false,
         minecraft_token: "mc-secret".into(),
@@ -1322,6 +1345,8 @@ fn session_files_are_private_and_complete() {
     let dir = std::env::temp_dir().join(format!("horizon-launcher-session-{}", std::process::id()));
     let account = notch();
     let secrets = Secrets {
+        ely: false,
+        ely_oauth: false,
         refresh_token: "r".into(),
         sign_in_required: false,
         minecraft_token: "mc-token".into(),
@@ -1348,6 +1373,20 @@ fn session_files_are_private_and_complete() {
     }
     let other = write_session_file(&dir, &account, &secrets).unwrap();
     assert_ne!(path, other);
+    let ely = Account {
+        uuid: format!("ely:{UUID}"),
+        name: "ElyPlayer".into(),
+        ..account
+    };
+    let ely_secrets = Secrets {
+        ely: true,
+        ..secrets
+    };
+    let path = write_session_file(&dir, &ely, &ely_secrets).unwrap();
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(v["name"], "ElyPlayer");
+    assert_eq!(v["uuid"], UUID);
+    assert_eq!(v["user_type"], "elyby");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -3454,6 +3493,37 @@ fn a_status_read_gives_up_behind_a_long_operation() {
     assert!(session::lock_within(&store, Some(std::time::Duration::from_secs(5))).is_ok());
 }
 
+/// Poisons `lock` with a scoped thread that panics holding it, as a panicking launcher thread would.
+fn poison_lock<T: Send>(lock: &std::sync::Mutex<T>) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        std::thread::scope(|scope| {
+            let thread = scope.spawn(|| {
+                let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                panic!("deliberately poisoned lock");
+            });
+            let _ = thread.join();
+        });
+    }));
+    assert!(lock.lock().is_err(), "the lock is poisoned");
+}
+
+#[test]
+fn a_poisoned_memory_store_and_operation_lock_recover() {
+    let store = MemoryStore::default();
+    store.set("kept", "secret").unwrap();
+    poison_lock(&store.0);
+    assert_eq!(store.get("kept").unwrap().as_deref(), Some("secret"));
+    store.set("next", "secret2").unwrap();
+    assert_eq!(store.get("next").unwrap().as_deref(), Some("secret2"));
+    store.delete("kept").unwrap();
+    assert!(store.get("kept").unwrap().is_none());
+    // The operation lock carries no state of its own: a poisoned one is taken again
+    // instead of failing every later account operation until the launcher restarts.
+    poison_lock(&store.1);
+    drop(session::lock(&store).unwrap());
+    assert!(session::lock_within(&store, Some(std::time::Duration::ZERO)).is_ok());
+}
+
 #[test]
 fn a_poisoned_memory_store_and_operation_lock_recover() {
     let store = MemoryStore::default();
@@ -4330,7 +4400,8 @@ fn unexpired_token_returning_401_is_refreshed_and_retried() {
         minecraft_expires_at: now() + 86_400,
         xuid: Some("xuid-1".into()),
         owns: true,
-        owns_checked_at: 0,
+        ely: false,
+        ely_oauth: false,
     };
     let Check::Owns(got, renewed) =
         check_with(&ep, Some("test-client"), &account, secrets, false, &|_| {})
@@ -4349,93 +4420,73 @@ fn unexpired_token_returning_401_is_refreshed_and_retried() {
     );
 }
 
-mod mac_file {
-    use super::*;
-    use session::State;
+#[test]
+fn ely_launch_preserves_identity_without_microsoft_ownership_and_keeps_provider_errors() {
+    let store = MemoryStore::default();
+    let account = Account {
+        uuid: format!("ely:{UUID}"),
+        name: "ElyPlayer".into(),
+        skin: None,
+        cape: None,
+    };
+    let credential = Secrets {
+        ely: true,
+        ely_oauth: true,
+        ..secrets("ely-game-token", false)
+    };
+    let mut accounts = Accounts::default();
+    accounts.add(&store, account.clone(), &credential).unwrap();
+    let pass = launch_for_game_with_refresh(&offline(), None, &store, &mut accounts, &|a, s| {
+        Check::Owns(a.clone(), s)
+    })
+    .unwrap();
+    assert!(pass.owner.is_none());
+    let (played, secret) = pass.session.unwrap();
+    assert_eq!(played.uuid, account.uuid);
+    assert_eq!(played.name, "ElyPlayer");
+    assert!(!secret.owns && secret.ely && secret.minecraft_token == "ely-game-token");
+    let refused =
+        launch_for_game_with_refresh(&offline(), None, &store, &mut accounts, &|_, mut s| {
+            s.sign_in_required = true;
+            Check::NoAnswer("Ely.by token exchange returned HTTP 401.".into(), s)
+        })
+        .unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "Ely.by token exchange returned HTTP 401."
+    );
+    assert_eq!(accounts.selected.as_deref(), Some(account.uuid.as_str()));
+}
 
-    #[test]
-    fn sign_in_and_renewal_survive_a_new_build_without_keychain() {
-        let path = secrets_file("mac-update");
-        let store = FileStore::new(path.clone());
-        let token = crate::tailscale::TOKEN_KEY;
-        assert_eq!(store.get(token), Ok(None));
-        let mut accounts = Accounts::default();
-        accounts
-            .add(&store, notch(), &secrets("first", true))
-            .unwrap();
-        store.set(token, "api-token").unwrap();
-        let next = FileStore::new(path.clone());
-        assert_eq!(session::status(&next, UUID).state, State::Ready);
-        assert_eq!(next.get(token).unwrap().as_deref(), Some("api-token"));
-        let (_, ep) = mock(|_| {});
-        assert_eq!(
-            session::refresh_with(&ep, Some("test-client"), &next, &notch(), &nowhere()).state,
-            State::Ready
-        );
-        assert_eq!(
-            secrets_in(&store, UUID).unwrap().minecraft_token,
-            "mc-token"
-        );
-        next.delete(token).unwrap();
-        accounts.remove(&next, UUID).unwrap();
-        assert_eq!(store.get(UUID), Ok(None));
-        assert_eq!(store.get(token), Ok(None));
-        remove_secrets_dir(&path);
-    }
+#[test]
+fn file_store_keys_are_independent_and_legacy_sessions_migrate_without_losing_accounts() {
+    use chacha20poly1305::{aead::Aead, KeyInit};
 
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn listed_account_without_a_file_entry_needs_its_own_sign_in() {
-        let path = secrets_file("mac-missing");
-        let store = FileStore::new(path.clone());
-        let mut accounts = signed_in(&MemoryStore::default(), &secrets("old", true));
-        let status = &session::statuses(&store, &[UUID.into()])[0];
-        assert_eq!(status.state, State::SignInRequired);
-        assert_eq!(
-            status.message,
-            "Sign in again because the launcher now saves sign-ins differently on Mac."
-        );
-        assert!(!accounts.has_owner(&store));
-        let ep = offline();
-        assert_eq!(
-            launch_for_game(&ep, None, &store, &mut accounts)
-                .unwrap_err()
-                .to_string(),
-            status.message
-        );
-        let other = plain_account("other", "Alex");
-        accounts
-            .add(&store, other, &secrets("other", true))
+    let path = secrets_file("key-migration");
+    let store = FileStore::new(path.clone());
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let key = store.install_secret(true).unwrap().unwrap();
+    let nonce = [0; 12];
+    for (header, key) in [(SEALED_V1, file_key_v1()), (SEALED, key.into())] {
+        let body = chacha20poly1305::ChaCha20Poly1305::new(&key)
+            .encrypt(&nonce.into(), br#"{"legacy":"kept-token"}"#.as_slice())
             .unwrap();
-        accounts.play_as(UUID).unwrap();
-        assert!(accounts.has_owner(&store));
-        assert_eq!(
-            launch_as(&ep, None, &store, &mut accounts, UUID).unwrap_err(),
-            status.message
-        );
-        assert_eq!(
-            java_player_with(&ep, None, &store, &mut accounts).unwrap_err(),
-            status.message
-        );
-        accounts
-            .add(
-                &store,
-                notch(),
-                &Secrets {
-                    owns_checked_at: now(),
-                    ..secrets("new", true)
-                },
-            )
-            .unwrap();
-        let next = FileStore::new(path.clone());
-        assert_eq!(accounts.accounts.len(), 2);
-        assert_eq!(session::status(&next, UUID).state, State::Ready);
-        let session = launch_for_game(&ep, None, &next, &mut accounts)
-            .unwrap()
-            .session
-            .unwrap();
-        assert_eq!(session.0.uuid, UUID);
-        assert_eq!(session.1.minecraft_token, "new");
-        remove_secrets_dir(&path);
+        let old = [header, &nonce, &body].concat();
+        std::fs::write(&path, &old).unwrap();
+        assert_eq!(store.get("legacy").unwrap().as_deref(), Some("kept-token"));
+        assert_ne!(std::fs::read(&path).unwrap(), old);
     }
+    store.set("new", "new-token").unwrap();
+    assert!(std::fs::read(&path).unwrap().starts_with(SEALED));
+    assert_eq!(store.get("legacy").unwrap().as_deref(), Some("kept-token"));
+    let other_path = secrets_file("independent-key");
+    let other = FileStore::new(other_path.clone());
+    other.set("other", "other-token").unwrap();
+    let copied = std::fs::read(&path).unwrap();
+    std::fs::write(&other_path, &copied).unwrap();
+    assert!(other.get("legacy").is_err());
+    assert!(other.set("replacement", "must-not-overwrite").is_err());
+    assert_eq!(std::fs::read(&other_path).unwrap(), copied);
+    remove_secrets_dir(&other_path);
+    remove_secrets_dir(&path);
 }

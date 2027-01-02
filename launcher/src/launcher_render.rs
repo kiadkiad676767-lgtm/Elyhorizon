@@ -323,8 +323,6 @@ impl Render for Launcher {
                     .flex()
                     .flex_col()
                     .size_full()
-                    // The bar and the rail are one solid frame along the window's top and left;
-                    // the page lies on the scene inside it, its corner rounded into the frame.
                     .child(topbar)
                     // The page keeps the collapsed rail's room; the rail opens over it, so the
                     // page never moves or squeezes when the pointer reaches for an instance.
@@ -406,10 +404,9 @@ impl Render for Launcher {
         if self.asking_owner() {
             root = root.child(self.owner_screen(cx));
         }
-        root = root.children(self.held_dialog(window, cx));
         root = root.children(self.build_import_consent(window, cx));
         root = root.children(self.toast_float());
-        let launcher = div()
+        div()
             .flex()
             .flex_col()
             .relative()
@@ -438,35 +435,6 @@ pub(crate) struct Pushed {
 }
 
 impl Launcher {
-    /// Hears the finger leave the trackpad wherever the pointer is: the page's own scroll
-    /// listener hears only what lands over it, and a pull let go over the rail must still
-    /// spring back ([`glide::Rubber::lift`]). Paints nothing.
-    fn rubber_lift(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let this = cx.weak_entity();
-        gpui::canvas(
-            |_, _, _| (),
-            move |_, _, window, _| {
-                let this = this.clone();
-                window.on_mouse_event(move |ev: &gpui::ScrollEvent, phase, _, cx| {
-                    if phase.bubble()
-                        && matches!(
-                            ev.touch_phase,
-                            gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled
-                        )
-                    {
-                        let _ = this.update(cx, |l, cx| {
-                            if l.rubber.lift() {
-                                cx.notify();
-                            }
-                        });
-                    }
-                });
-            },
-        )
-        .absolute()
-        .size(px(0.))
-    }
-
     /// `horizon-launcher benchmark`: scroll the page a little on every frame, back to the top at
     /// the bottom, so the frame times measure scrolling.
     pub(crate) fn bench_scroll(&mut self, window: &mut Window) {

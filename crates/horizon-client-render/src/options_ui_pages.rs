@@ -123,10 +123,6 @@ impl OptionsUi {
         };
         let mut rows: Vec<Row> = vec![
             Row::Buttons(
-                open("horizon.pages.open.extras", Page::Extras),
-                Some(open("horizon.pages.open.pvp", Page::Pvp)),
-            ),
-            Row::Buttons(
                 open(
                     "horizon.pages.open.split_setup",
                     if self.split_guest {
