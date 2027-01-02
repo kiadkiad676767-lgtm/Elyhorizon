@@ -579,7 +579,7 @@ mod tests {
     fn a_default_name_skips_the_ones_taken() {
         assert_eq!(free_name("My KNG Client".into(), &["KNG Client"]), "My KNG Client");
         assert_eq!(
-            free_name("My KNG Client".into(), &["my horizon", "My KNG Client 2"]),
+            free_name("My KNG Client".into(), &["my kng client", "My KNG Client 2"]),
             "My KNG Client 3"
         );
     }
