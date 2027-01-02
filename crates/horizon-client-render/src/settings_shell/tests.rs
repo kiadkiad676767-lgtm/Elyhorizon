@@ -425,6 +425,8 @@ fn the_keyboard_walks_the_live_rows_past_the_view_and_presses_them() {
     key(&mut shell, K::ArrowDown);
     assert_eq!(shell.focus, Some(Target::Row(CHOICE)));
     key(&mut shell, K::ArrowDown);
+    assert_eq!(shell.focus, Some(Target::Row(MODULE)));
+    key(&mut shell, K::ArrowDown);
     assert_eq!(shell.focus, Some(Target::Row(FIRST_FILLER)));
     for _ in 0..30 {
         key(&mut shell, K::ArrowDown);

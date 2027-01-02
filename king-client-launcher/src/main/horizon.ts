@@ -17,8 +17,8 @@ import { apiUrl, DATA_DIR, getSettings } from './store';
 
 const VERSION = '26.3';
 /**
- * The native client package this launcher downloads: the one published beside the launcher itself
- * (`v<launcher version>`). It must be a Windows build of this checkout; a copy built anywhere else
+ * The native client package bundled with the installer or published beside it (`v<launcher version>`).
+ * It must be a Windows build of this checkout; a copy built anywhere else
  * ran only under an emulator and died on players' PCs with 0xC0000005 before printing a word.
  * `HORIZON_PACKAGE_URL` overrides it.
  */
@@ -189,22 +189,29 @@ async function ensureNativePackage(
     throw new LocalizedError('error.server', { details: 'Native client not found. Set HORIZON_NATIVE_DIR or install the King Client package.' });
   }
   progress({ kind: 'status', text: translate(getSettings().language, 'stage.native') });
-  log('[kingclient] Downloading the native 26.3 client…');
-  await downloadFile({
-    url: packageUrl(),
-    path: PACKAGE_ZIP,
-    onProgress: (received, total) => {
-      if (total > 0) {
-        progress({ stage: 'stage.native', done: Math.min(received / total, 1), total: 1 });
-        return;
-      }
-      const receivedMb = (received / 1024 / 1024).toFixed(1);
-      progress({
-        kind: 'status',
-        text: translate(getSettings().language, 'stage.nativeDownloadUnknown', { received: receivedMb }),
-      });
-    },
-  });
+  await mkdir(dirname(PACKAGE_ZIP), { recursive: true });
+  const bundledPackage = join(process.resourcesPath, 'resources', 'horizon-package.zip');
+  if (await isFile(bundledPackage)) {
+    log('[kingclient] Using the bundled native 26.3 client…');
+    await copyFile(bundledPackage, PACKAGE_ZIP);
+  } else {
+    log('[kingclient] Downloading the native 26.3 client…');
+    await downloadFile({
+      url: packageUrl(),
+      path: PACKAGE_ZIP,
+      onProgress: (received, total) => {
+        if (total > 0) {
+          progress({ stage: 'stage.native', done: Math.min(received / total, 1), total: 1 });
+          return;
+        }
+        const receivedMb = (received / 1024 / 1024).toFixed(1);
+        progress({
+          kind: 'status',
+          text: translate(getSettings().language, 'stage.nativeDownloadUnknown', { received: receivedMb }),
+        });
+      },
+    });
+  }
   progress({ stage: 'stage.native', done: 1, total: 1 });
   log('[kingclient] Extracting the native client…');
   progress({ stage: 'stage.nativeExtract', done: 0, total: 1 });
