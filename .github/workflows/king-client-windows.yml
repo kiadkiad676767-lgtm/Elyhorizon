@@ -55,12 +55,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Restore launcher artwork from the public base branch
+      - name: Checkout launcher artwork from the public base branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: .launcher-artwork
+          sparse-checkout: king-client-launcher/assets
+          persist-credentials: false
+      - name: Stage launcher artwork
         run: |
-          git fetch --depth=1 --filter=blob:none origin main
-          git restore --source=FETCH_HEAD --worktree -- king-client-launcher/assets
+          Copy-Item .launcher-artwork/king-client-launcher/assets king-client-launcher -Recurse -Force
           if (!(Test-Path 'king-client-launcher/assets/icon.ico')) {
-            throw 'The public base branch has no King Client launcher artwork'
+            throw 'Could not stage King Client launcher artwork from the public base branch'
           }
       - name: Validate the version
         id: version
