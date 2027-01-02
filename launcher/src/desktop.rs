@@ -344,7 +344,7 @@ mod tests {
         fs::write(&target_bin, b"").unwrap();
         let target_unix = target_bin.to_string_lossy().replace('\\', "/");
         let broken_entry = format!(
-            "[Desktop Entry]\nName=Horizon\nExec=\"{}\"\nTryExec={target_unix}\n",
+            "[Desktop Entry]\nName=KNG Client\nExec=\"{}\"\nTryExec={target_unix}\n",
             target_unix.replace('%', "%%"),
         );
         fs::write(apps.join(LAUNCHER_ENTRY), broken_entry).unwrap();
