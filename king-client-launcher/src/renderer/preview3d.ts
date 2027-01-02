@@ -1,7 +1,19 @@
 // 3D-Vorschau des Spielers mit Cosmetics (Startseite + Cosmetics-Seite) und Vorschaubilder für Karten.
 import * as THREE from 'three';
 import type { CosmeticSlot, SkinInfo } from '../shared/types';
-import { animate, buildCape, buildModel, buildPlayer, normalizeSkin, pixelTexture, type AnimatedPart, type ModelJson, type PlayerParts } from './mcmodel.js';
+import {
+  animate,
+  buildCape,
+  buildModel,
+  buildPlayer,
+  normalizeSkin,
+  pixelTexture,
+  updateAnimatedTexture,
+  type AnimatedPart,
+  type AnimatedTexture,
+  type ModelJson,
+  type PlayerParts,
+} from './mcmodel.js';
 
 export const SLOTS: CosmeticSlot[] = ['head', 'back', 'aura', 'emote'];
 /** Diese Cosmetics sieht man besser von hinten. */
@@ -9,9 +21,16 @@ export const BACK_SLOTS: CosmeticSlot[] = ['back'];
 
 const loader = new THREE.TextureLoader();
 loader.setCrossOrigin('anonymous');
+const textures = new Map<string, Promise<THREE.Texture>>();
 
 export async function loadTexture(url: string): Promise<THREE.Texture> {
-  return pixelTexture(await loader.loadAsync(url));
+  let texture = textures.get(url);
+  if (!texture) {
+    texture = loader.loadAsync(url).then(pixelTexture);
+    textures.set(url, texture);
+    texture.catch(() => textures.delete(url));
+  }
+  return texture;
 }
 
 /** Skin laden (alte 64×32-Skins werden umgewandelt), sonst ein schlichter Platzhalter. */
@@ -53,6 +72,13 @@ function lights(scene: THREE.Scene): void {
 interface Equipped {
   group: THREE.Object3D;
   animated: AnimatedPart[];
+  animatedTextures: AnimatedTexture[];
+  anchor: 'head' | 'body' | 'feet';
+}
+
+interface EmoteState {
+  emote: NonNullable<ModelJson['emote']>;
+  startedAt: number;
 }
 
 export interface PreviewOptions {
@@ -72,12 +98,15 @@ export class PlayerPreview {
   private readonly turntable = new THREE.Group();
   private player: PlayerParts | null = null;
   private readonly slots: Partial<Record<CosmeticSlot, Equipped>> = {};
+  private readonly modelVersions: Partial<Record<CosmeticSlot, number>> = {};
+  private emote: EmoteState | null = null;
   private yaw: number;
   private targetYaw: number;
   private dragging = false;
   private lastInteraction = 0;
   private readonly started = performance.now();
   private visible = true;
+  private skinVersion = 0;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -150,46 +179,73 @@ export class PlayerPreview {
   }
 
   async setSkin(skin: SkinInfo): Promise<void> {
+    const version = ++this.skinVersion;
     const texture = await skinTexture(skin);
+    if (version !== this.skinVersion) {
+      texture.dispose();
+      return;
+    }
     if (this.player) this.turntable.remove(this.player.root);
     this.player = buildPlayer(texture, skin.slim);
     for (const slot of SLOTS) {
       const item = this.slots[slot];
-      if (item) this.attach(slot, item.group);
+      if (item) this.attach(slot, item.group, item.anchor);
     }
     this.turntable.add(this.player.root);
   }
 
-  private attach(slot: CosmeticSlot, group: THREE.Object3D): void {
+  private attach(slot: CosmeticSlot, group: THREE.Object3D, anchor?: Equipped['anchor']): void {
     if (!this.player) return;
-    (slot === 'hat' || slot === 'face' || slot === 'head' ? this.player.head : this.player.body).add(group);
+    const target = anchor === 'feet'
+      ? this.player.root
+      : anchor === 'head' || (!anchor && ['hat', 'face', 'head'].includes(slot))
+        ? this.player.head
+        : this.player.body;
+    target.add(group);
   }
 
-  private clear(slot: CosmeticSlot): void {
+  private clear(slot: CosmeticSlot, invalidate = true): void {
+    if (invalidate) this.modelVersions[slot] = (this.modelVersions[slot] ?? 0) + 1;
     this.slots[slot]?.group.parent?.remove(this.slots[slot]!.group);
     delete this.slots[slot];
   }
 
   async setCape(textureUrl: string | null): Promise<void> {
     if (!textureUrl) return this.clear('cape');
+    const version = (this.modelVersions.cape ?? 0) + 1;
+    this.modelVersions.cape = version;
     const texture = await loadTexture(textureUrl);
-    this.clear('cape');
+    if (version !== this.modelVersions.cape) return;
+    this.clear('cape', false);
     const built = buildCape(texture);
-    this.slots.cape = built;
-    this.attach('cape', built.group);
+    this.slots.cape = { ...built, anchor: 'body' };
+    this.attach('cape', built.group, 'body');
   }
 
   async setModel(slot: Exclude<CosmeticSlot, 'cape'>, model: ModelJson | null, textureUrl: string | null): Promise<void> {
     if (!model || !textureUrl) return this.clear(slot);
+    const version = (this.modelVersions[slot] ?? 0) + 1;
+    this.modelVersions[slot] = version;
     const texture = await loadTexture(textureUrl);
-    this.clear(slot);
-    const built = buildModel(model, texture);
+    if (version !== this.modelVersions[slot]) return;
+    const capeStrip = model.capeAnimation ? await loadTexture(model.capeAnimation.textureUrl) : undefined;
+    if (version !== this.modelVersions[slot]) return;
+    this.clear(slot, false);
+    const built = buildModel(model, texture, capeStrip);
     // Auren sollen in der Vorschau sichtbar rotieren, auch wenn das Modell selbst keine Animation trägt.
     if (slot === 'aura' && built.animated.length === 0) {
       built.animated.push({ object: built.group, animation: { type: 'spin', axis: 'y', amplitude: 0, speed: 0.5, phase: 0 }, baseRotation: built.group.rotation.clone(), baseY: built.group.position.y });
     }
-    this.slots[slot] = built;
-    this.attach(slot, built.group);
+    const equipped = { ...built, anchor: model.attach };
+    this.slots[slot] = equipped;
+    this.attach(slot, built.group, equipped.anchor);
+  }
+
+  playEmote(emote: ModelJson['emote'] | null): void {
+    this.emote = emote ? { emote, startedAt: performance.now() } : null;
+    if (!emote && this.player) {
+      for (const bone of this.bones()) bone.rotation.set(0, 0, 0);
+    }
   }
 
   private frame(): void {
@@ -213,8 +269,61 @@ export class PlayerPreview {
         this.player.head.rotation.x = Math.sin(seconds * 0.7) * 0.05;
       }
     }
-    if (!still) for (const item of Object.values(this.slots)) if (item) animate(item.animated, seconds);
+    if (!still) {
+      const now = performance.now();
+      for (const item of Object.values(this.slots)) {
+        if (!item) continue;
+        animate(item.animated, seconds);
+        for (const texture of item.animatedTextures) {
+          updateAnimatedTexture(texture, now - texture.startedAt);
+        }
+      }
+      this.animateEmote(now);
+    }
     this.renderer.render(this.scene, this.camera);
+  }
+
+  private bones(): THREE.Group[] {
+    const player = this.player!;
+    return [player.root, player.head, player.body, player.rightArm, player.leftArm, player.rightLeg, player.leftLeg];
+  }
+
+  private animateEmote(now: number): void {
+    if (!this.player || !this.emote) return;
+    const { emote, startedAt } = this.emote;
+    const ticks = (now - startedAt) / 50;
+    if (ticks > emote.length) {
+      this.emote = null;
+      for (const bone of this.bones()) bone.rotation.set(0, 0, 0);
+      return;
+    }
+    const parts: Record<string, THREE.Group> = {
+      root: this.player.root,
+      head: this.player.head,
+      body: this.player.body,
+      right_arm: this.player.rightArm,
+      left_arm: this.player.leftArm,
+      right_leg: this.player.rightLeg,
+      left_leg: this.player.leftLeg,
+    };
+    for (const track of emote.tracks) {
+      const bone = parts[track.part];
+      const keys = track.keys;
+      if (!bone || keys.length === 0) continue;
+      let rotation = keys[0].rotation;
+      const nextIndex = keys.findIndex((key) => key.t >= ticks);
+      if (nextIndex > 0) {
+        const a = keys[nextIndex - 1];
+        const b = keys[nextIndex];
+        const f0 = Math.max(0, Math.min(1, (ticks - a.t) / Math.max(0.0001, b.t - a.t)));
+        const f = f0 * f0 * (3 - 2 * f0);
+        rotation = a.rotation.map((value, i) => value + (b.rotation[i] - value) * f) as [number, number, number];
+      } else if (nextIndex === -1) {
+        rotation = keys[keys.length - 1].rotation;
+      }
+      const degrees = Math.PI / 180;
+      bone.rotation.set(-rotation[0] * degrees, -rotation[1] * degrees, rotation[2] * degrees, 'ZYX');
+    }
   }
 }
 
@@ -264,6 +373,5 @@ export async function renderThumbnail(slot: CosmeticSlot, textureUrl: string, mo
   renderer.setClearColor(0x000000, 0);
   renderer.render(scene, camera);
   const url = renderer.domElement.toDataURL('image/png');
-  texture.dispose();
   return url;
 }

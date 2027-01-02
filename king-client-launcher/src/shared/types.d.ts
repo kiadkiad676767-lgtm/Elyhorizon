@@ -30,6 +30,8 @@ export interface Settings {
   gameHeight: number | null;
   /** base64 PNG from settings theme art, or null */
   themeArtFile: string | null;
+  /** Discord Rich Presence application ID (empty = disabled). Overrides KINGCLIENT_DISCORD_APP_ID. */
+  discordAppId: string;
 }
 
 export interface AccountInfo {
@@ -124,6 +126,8 @@ export interface Cosmetic {
   custom?: boolean;
   /** not in /v1/me owned: cannot be equipped */
   locked: boolean;
+  /** Whether the Worker currently marks this item as unlocked. */
+  unlocked?: boolean;
   /** ISO date from /unlocks, or null */
   unlocksAt: string | null;
   owned: boolean;
@@ -135,6 +139,8 @@ export interface CosmeticsState {
   online: boolean;
   catalog: Cosmetic[];
   equipped: Equipment;
+  /** Skin from the Cosmetics Worker, or null when no uploaded skin is set. */
+  skin: SkinInfo | null;
   /** ID des eigenen hochgeladenen Capes (steht dann auch im Katalog) */
   customCape: string | null;
   /** Grund (schon übersetzt), warum man gerade nichts auswählen kann. */
@@ -204,6 +210,8 @@ export interface EzApi {
   /** Offline account: pick and save a 64x64 or 64x32 PNG skin. */
   pickOfflineSkin(): Promise<SkinInfo | null>;
   clearOfflineSkin(): Promise<SkinInfo>;
+  /** Save a 64x64 or 64x32 PNG skin to the selected offline account. */
+  saveOfflineSkin(png: string): Promise<SkinInfo>;
 
   play(version: string, server?: string): Promise<void>;
   servers(): Promise<ServerInfo[]>;
@@ -225,6 +233,9 @@ export interface EzApi {
   cosmeticModel(id: string): Promise<unknown>;
   equip(slot: CosmeticSlot, id: string | null): Promise<CosmeticsState>;
   redeem(code: string): Promise<CosmeticsState>;
+  pickSkinImage(): Promise<string | null>;
+  uploadSkin(png: string): Promise<CosmeticsState>;
+  deleteSkin(): Promise<CosmeticsState>;
   /** Bild auswählen (Dateidialog) → data:-URL oder null bei Abbruch */
   pickImage(): Promise<string | null>;
   /** fertiges Cape-PNG hochladen und anziehen */
@@ -234,6 +245,7 @@ export interface EzApi {
   updateState(): Promise<UpdateState>;
   checkForUpdates(): Promise<UpdateState>;
   installUpdate(): Promise<void>;
+  openDiscord(): Promise<void>;
 
   openFolder(kind: 'data' | 'instance' | 'logs', version?: string): Promise<void>;
   windowControl(action: 'minimize' | 'close'): void;

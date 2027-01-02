@@ -9,6 +9,8 @@ export interface DropdownOption {
   badge?: string;
 }
 
+const dropdowns = new Set<Dropdown>();
+
 export class Dropdown {
   readonly element: HTMLDivElement;
   private readonly button: HTMLButtonElement;
@@ -27,23 +29,29 @@ export class Dropdown {
     this.button = document.createElement('button');
     this.button.type = 'button';
     this.button.className = 'dropdown-button';
+    this.button.setAttribute('aria-haspopup', 'listbox');
+    this.button.setAttribute('aria-expanded', 'false');
     this.menu = document.createElement('div');
-    this.menu.className = `dropdown-menu ${opts.align === 'right' ? 'right' : ''} ${opts.up ? 'up' : ''}`;
+    this.menu.className = `dropdown-menu ${opts.className ?? ''} ${opts.align === 'right' ? 'right' : ''} ${opts.up ? 'up' : ''}`;
     this.menu.hidden = true;
-    this.element.append(this.button, this.menu);
+    this.element.append(this.button);
+    document.body.append(this.menu);
     host.replaceChildren(this.element);
+    dropdowns.add(this);
 
     this.button.addEventListener('click', (e) => {
       e.stopPropagation();
       this.toggle();
     });
     document.addEventListener('click', (e) => {
-      if (!this.element.contains(e.target as Node)) this.close();
+      const target = e.target as Node;
+      if (!this.element.contains(target) && !this.menu.contains(target)) this.close();
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') this.close();
     });
     window.addEventListener('resize', () => this.close());
+    window.addEventListener('scroll', () => this.close(), true);
   }
 
   change(cb: (value: string) => void): this {
@@ -129,9 +137,12 @@ export class Dropdown {
   }
 
   open(): void {
-    document.querySelectorAll<HTMLElement>('.dropdown-menu').forEach((m) => (m.hidden = true));
+    for (const dropdown of dropdowns) {
+      if (dropdown !== this) dropdown.close();
+    }
     this.menu.hidden = false;
     this.element.classList.add('open');
+    this.button.setAttribute('aria-expanded', 'true');
     this.fit();
     this.menu.querySelector<HTMLElement>('.selected')?.scrollIntoView({ block: 'nearest' });
   }
@@ -140,19 +151,29 @@ export class Dropdown {
   private fit(): void {
     const rect = this.button.getBoundingClientRect();
     const top = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0;
-    const gap = 18;
-    const above = rect.top - top - gap;
-    const below = window.innerHeight - rect.bottom - gap;
+    const gap = 8;
+    const above = Math.max(0, rect.top - top - gap);
+    const below = Math.max(0, window.innerHeight - rect.bottom - gap);
     const up = this.opts.up ? above >= 220 || above >= below : below < 220 && above > below;
     this.menu.classList.toggle('up', up);
+    this.menu.style.minWidth = `${rect.width}px`;
+    this.menu.style.right = 'auto';
+    this.menu.style.bottom = 'auto';
     const list = this.menu.querySelector<HTMLElement>('.dropdown-list');
-    if (!list) return;
-    const extra = this.menu.offsetHeight - list.offsetHeight;
-    list.style.maxHeight = `${Math.max(96, Math.min(300, (up ? above : below) - extra))}px`;
+    if (list) {
+      const extra = this.menu.offsetHeight - list.offsetHeight;
+      list.style.maxHeight = `${Math.max(96, Math.min(300, (up ? above : below) - extra))}px`;
+    }
+    const menuHeight = this.menu.getBoundingClientRect().height;
+    const left = this.opts.align === 'right' ? rect.right - this.menu.getBoundingClientRect().width : rect.left;
+    const maxLeft = Math.max(gap, window.innerWidth - this.menu.getBoundingClientRect().width - gap);
+    this.menu.style.left = `${Math.max(gap, Math.min(left, maxLeft))}px`;
+    this.menu.style.top = `${up ? Math.max(top + gap, rect.top - menuHeight - gap) : Math.min(rect.bottom + gap, window.innerHeight - menuHeight - gap)}px`;
   }
 
   close(): void {
     this.menu.hidden = true;
     this.element.classList.remove('open');
+    this.button.setAttribute('aria-expanded', 'false');
   }
 }

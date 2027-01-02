@@ -31,16 +31,34 @@ export interface PartJson {
 }
 
 export interface ModelJson {
-  attach: 'head' | 'body';
+  attach: 'head' | 'body' | 'feet';
   textureWidth: number;
   textureHeight: number;
   parts: PartJson[];
+  aura?: { alpha: number; glow: boolean };
+  capeAnimation?: {
+    textureUrl: string;
+    frameWidth: number;
+    frameHeight: number;
+    frames: number;
+    frameMs: number;
+  };
+  emote?: {
+    length: number;
+    blend?: number;
+    tracks: { part: string; keys: { t: number; rotation: Vec3; ease?: string }[] }[];
+  };
 }
 
 const DEG = Math.PI / 180;
 
 /** Würfel-Geometrie mit Minecrafts Box-UV (Reihenfolge und Ausrichtung wie im Spiel). */
-export function mcCube(cube: CubeJson, texW: number, texH: number): THREE.BufferGeometry {
+export function mcCube(
+  cube: CubeJson,
+  texW: number,
+  texH: number,
+  animatedFaces: ReadonlySet<number> = new Set(),
+): THREE.BufferGeometry {
   const [x0, y0, z0] = cube.from;
   const [w, h, d] = cube.size;
   const g = cube.inflate ?? 0;
@@ -85,25 +103,38 @@ export function mcCube(cube: CubeJson, texW: number, texH: number): THREE.Buffer
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
-  for (const [verts, ua, va, ub, vb] of faces) {
+  const geometryGroups: [number, number][] = [];
+  for (const [faceIndex, [verts, ua, va, ub, vb]] of faces.entries()) {
     const corner: [number, number][] = [
       [ub, va],
       [ua, va],
       [ua, vb],
       [ub, vb],
     ];
+    const animatedCorner: [number, number][] = [
+      [1, 1],
+      [0, 1],
+      [0, 0],
+      [1, 0],
+    ];
     const order = cube.mirror ? [3, 2, 1, 0] : [0, 1, 2, 3];
     const base = positions.length / 3;
     for (const i of order) {
       positions.push(...verts[i]);
-      uvs.push(corner[i][0] / texW, 1 - corner[i][1] / texH);
+      if (animatedFaces.has(faceIndex)) {
+        uvs.push(...animatedCorner[i]);
+      } else {
+        uvs.push(corner[i][0] / texW, 1 - corner[i][1] / texH);
+      }
     }
     indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    geometryGroups.push([faceIndex * 6, faceIndex]);
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
+  for (const [start, materialIndex] of geometryGroups) geometry.addGroup(start, 6, materialIndex);
   geometry.computeVertexNormals();
   return geometry;
 }
@@ -116,9 +147,18 @@ export function pixelTexture(texture: THREE.Texture): THREE.Texture {
   return texture;
 }
 
-export function material(texture: THREE.Texture, emissive = false): THREE.Material {
-  const options = { map: texture, alphaTest: 0.1, side: THREE.DoubleSide };
-  return emissive ? new THREE.MeshBasicMaterial(options) : new THREE.MeshLambertMaterial(options);
+export function material(texture: THREE.Texture, emissive = false, alpha = 1, glow = false): THREE.Material {
+  const transparent = alpha < 1 || glow;
+  const options = {
+    map: texture,
+    alphaTest: 0.1,
+    side: THREE.DoubleSide,
+    opacity: alpha,
+    transparent,
+    depthWrite: !transparent,
+    blending: glow ? THREE.AdditiveBlending : THREE.NormalBlending,
+  };
+  return emissive || glow ? new THREE.MeshBasicMaterial(options) : new THREE.MeshLambertMaterial(options);
 }
 
 /** Teil mit Animation – wird jedes Bild aktualisiert. */
@@ -132,6 +172,60 @@ export interface AnimatedPart {
 export interface BuiltModel {
   group: THREE.Group;
   animated: AnimatedPart[];
+  animatedTextures: AnimatedTexture[];
+}
+
+export interface AnimatedTexture {
+  source: CanvasImageSource;
+  canvas: HTMLCanvasElement;
+  texture: THREE.CanvasTexture;
+  frameWidth: number;
+  frameHeight: number;
+  frames: number;
+  frameMs: number;
+  startedAt: number;
+}
+
+function capeFrameTexture(
+  strip: THREE.Texture,
+  animation: NonNullable<ModelJson['capeAnimation']>,
+): AnimatedTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = animation.frameWidth;
+  canvas.height = animation.frameHeight;
+  const texture = new THREE.CanvasTexture(canvas);
+  pixelTexture(texture);
+  const result: AnimatedTexture = {
+    source: strip.image as CanvasImageSource,
+    canvas,
+    texture,
+    frameWidth: animation.frameWidth,
+    frameHeight: animation.frameHeight,
+    frames: animation.frames,
+    frameMs: animation.frameMs,
+    startedAt: performance.now(),
+  };
+  updateAnimatedTexture(result, 0);
+  return result;
+}
+
+export function updateAnimatedTexture(texture: AnimatedTexture, elapsedMs: number): void {
+  const frame = Math.floor(elapsedMs / texture.frameMs) % texture.frames;
+  const ctx = texture.canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, texture.frameWidth, texture.frameHeight);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(
+    texture.source,
+    0,
+    frame * texture.frameHeight,
+    texture.frameWidth,
+    texture.frameHeight,
+    0,
+    0,
+    texture.frameWidth,
+    texture.frameHeight,
+  );
+  texture.texture.needsUpdate = true;
 }
 
 function setPose(object: THREE.Object3D, pivot: Vec3 = [0, 0, 0], rotation: Vec3 = [0, 0, 0]): void {
@@ -141,24 +235,44 @@ function setPose(object: THREE.Object3D, pivot: Vec3 = [0, 0, 0], rotation: Vec3
 }
 
 /** Baut ein Cosmetic-Modell aus der Server-JSON. */
-export function buildModel(json: ModelJson, texture: THREE.Texture): BuiltModel {
+export function buildModel(json: ModelJson, texture: THREE.Texture, capeStrip?: THREE.Texture): BuiltModel {
   const group = new THREE.Group();
   const animated: AnimatedPart[] = [];
-  const normal = material(texture);
-  const glow = material(texture, true);
+  const animatedTextures: AnimatedTexture[] = [];
+  const normal = material(texture, false, json.aura?.alpha ?? 1, json.aura?.glow ?? false);
+  const glow = material(texture, true, json.aura?.alpha ?? 1, json.aura?.glow ?? false);
+  const animatedTexture =
+    json.capeAnimation && capeStrip ? capeFrameTexture(capeStrip, json.capeAnimation) : null;
+  if (animatedTexture) animatedTextures.push(animatedTexture);
 
   const addPart = (parent: THREE.Object3D, part: PartJson) => {
     const node = new THREE.Group();
     setPose(node, part.pivot, part.rotation);
     for (const cube of part.cubes ?? []) {
-      node.add(new THREE.Mesh(mcCube(cube, json.textureWidth, json.textureHeight), part.emissive ? glow : normal));
+      const isCapeFace =
+        animatedTexture !== null &&
+        cube.size[0] === 10 &&
+        cube.size[1] === 16 &&
+        cube.size[2] === 1;
+      const materials = Array.from({ length: 6 }, () => (part.emissive ? glow : normal));
+      if (isCapeFace) {
+        const animatedMaterial = material(animatedTexture.texture, part.emissive);
+        materials[3] = animatedMaterial;
+        materials[5] = animatedMaterial;
+      }
+      node.add(
+        new THREE.Mesh(
+          mcCube(cube, json.textureWidth, json.textureHeight, isCapeFace ? new Set([3, 5]) : undefined),
+          materials,
+        ),
+      );
     }
     if (part.animation) animated.push({ object: node, animation: part.animation, baseRotation: node.rotation.clone(), baseY: node.position.y });
     parent.add(node);
     for (const child of part.children ?? []) addPart(node, child);
   };
   for (const part of json.parts) addPart(group, part);
-  return { group, animated };
+  return { group, animated, animatedTextures };
 }
 
 /** Animationen wie im Spiel (CosmeticModel.setupAnim). */
@@ -176,7 +290,7 @@ export function animate(parts: AnimatedPart[], seconds: number, movement = 0): v
         p.object.rotation[axis] += Math.sin(t * (1 + movement)) * amplitude * (1 + movement * 0.6) * DEG;
         break;
       case 'spin':
-        p.object.rotation[axis] += seconds * speed * Math.PI * 2;
+        p.object.rotation[axis] += seconds * speed * Math.PI * 2 + (a.phase ?? 0) * DEG;
         break;
       case 'bob':
         p.object.position.y += Math.sin(t) * amplitude;
@@ -259,7 +373,7 @@ export function buildCape(texture: THREE.Texture): BuiltModel {
     baseRotation: mesh.rotation.clone(),
     baseY: mesh.position.y,
   }];
-  return { group: holder, animated };
+  return { group: holder, animated, animatedTextures: [] };
 }
 
 /** Alte 64×32-Skins in das heutige 64×64-Format umwandeln (linkes Bein/Arm = gespiegelt rechts). */
@@ -268,6 +382,7 @@ export function normalizeSkin(image: HTMLImageElement): HTMLCanvasElement {
   canvas.width = 64;
   canvas.height = 64;
   const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
   ctx.drawImage(image, 0, 0);
   if (image.height === 32) {
     ctx.drawImage(canvas, 0, 16, 16, 16, 16, 48, 16, 16);

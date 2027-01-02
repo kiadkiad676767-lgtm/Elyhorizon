@@ -270,9 +270,9 @@
             </div>
           </div>
           <div class="setting glass">
-            <div class="setting-icon"><svg viewBox="0 0 24 24"><path d="M8 3l4 3 4-3 5 4-3 4h-2v10H8V11H6L3 7z" /></svg></div>
-            <div class="setting-text"><h3 data-i18n="settings.server"></h3><p class="muted" data-i18n="settings.serverDesc"></p></div>
-            <input type="text" id="api-url" class="wide" />
+            <div class="setting-icon"><svg viewBox="0 0 24 24"><path d="M8.2 5.8 10 4.5a2 2 0 0 1 2.4 0l1.8 1.3 2.3-.1a2 2 0 0 1 2 1.8l.3 2.3 1.5 1.8a2 2 0 0 1 0 2.4l-1.5 1.8-.3 2.3a2 2 0 0 1-2 1.8l-2.3-.1-1.8 1.3a2 2 0 0 1-2.4 0l-1.8-1.3-2.3.1a2 2 0 0 1-2-1.8l-.3-2.3-1.5-1.8a2 2 0 0 1 0-2.4l1.5-1.8.3-2.3a2 2 0 0 1 2-1.8zM9 14a3 3 0 0 0 6 0" /></svg></div>
+            <div class="setting-text"><h3 data-i18n="settings.discord"></h3><p class="muted" data-i18n="settings.discordDesc"></p></div>
+            <button type="button" class="secondary" id="discord-invite" data-i18n="settings.discordJoin"></button>
           </div>
           <div class="setting glass">
             <div class="setting-icon"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg></div>
@@ -300,25 +300,33 @@
             <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </div>
-        <div class="account-list" id="account-list"></div>
-        <button type="button" class="ms-button" id="ms-login">
-          <span class="ms-logo"><i></i><i></i><i></i><i></i></span><span data-i18n="account.microsoft"></span>
-        </button>
-        <form class="offline-form" id="offline-form" hidden>
-          <p class="muted" data-i18n="account.offlineHint"></p>
-          <div class="offline-row">
-            <input type="text" id="offline-name" data-i18n-placeholder="account.namePlaceholder" maxlength="16" />
-            <input type="password" id="offline-password" data-i18n-placeholder="account.passwordPlaceholder" maxlength="64" autocomplete="new-password" />
-            <button type="submit" class="secondary" data-i18n="account.add"></button>
-          </div>
-        </form>
-        <form class="offline-form" id="offline-login-form" hidden>
-          <p class="muted" id="offline-login-hint"></p>
-          <div class="offline-row">
-            <input type="password" id="offline-login-password" data-i18n-placeholder="account.passwordPlaceholder" maxlength="64" autocomplete="current-password" />
-            <button type="submit" class="secondary" data-i18n="account.unlock"></button>
-          </div>
-        </form>
+        <div class="account-modes" role="tablist">
+          <button type="button" class="account-mode active" id="account-mode-login" data-i18n="account.modeLogin" role="tab" aria-selected="true"></button>
+          <button type="button" class="account-mode" id="account-mode-create" data-i18n="account.modeCreate" role="tab" aria-selected="false"></button>
+        </div>
+        <section class="account-panel" id="account-login-panel" role="tabpanel">
+          <div class="account-list" id="account-list"></div>
+          <button type="button" class="ms-button" id="ms-login">
+            <span class="ms-logo"><i></i><i></i><i></i><i></i></span><span data-i18n="account.microsoft"></span>
+          </button>
+          <form class="offline-form" id="offline-login-form" hidden>
+            <p class="muted" id="offline-login-hint"></p>
+            <div class="offline-row">
+              <input type="password" id="offline-login-password" data-i18n-placeholder="account.passwordPlaceholder" maxlength="64" autocomplete="current-password" />
+              <button type="submit" class="secondary" data-i18n="account.unlock"></button>
+            </div>
+          </form>
+        </section>
+        <section class="account-panel" id="account-create-panel" role="tabpanel" hidden>
+          <form class="offline-form" id="offline-form" hidden>
+            <p class="muted" data-i18n="account.offlineHint"></p>
+            <div class="offline-row">
+              <input type="text" id="offline-name" data-i18n-placeholder="account.namePlaceholder" maxlength="16" />
+              <input type="password" id="offline-password" data-i18n-placeholder="account.passwordPlaceholder" maxlength="64" autocomplete="new-password" />
+              <button type="submit" class="secondary" data-i18n="account.add"></button>
+            </div>
+          </form>
+        </section>
         <p class="error" id="account-error" hidden></p>
       </div>
     </div>

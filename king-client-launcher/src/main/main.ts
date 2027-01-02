@@ -6,17 +6,28 @@ import { join } from 'node:path';
 import { LocalizedError, translate } from '../shared/i18n';
 import type { CosmeticSlot, ProjectType, SearchParams, Settings } from '../shared/types';
 import { LAUNCHER_VERSION } from '../core/http';
+import { isSkinPng, isWorkerSkinPng } from '../core/skinPng';
 import { instanceDir, openInstance } from '../core/instances';
 import { search, shadersSupported } from '../core/modrinth';
-import { accountsState, addOffline, loginMicrosoft, removeAccount, selectAccount } from './accounts';
-import { cosmeticModel, cosmeticsState, equip, news, redeem, removeCustomCape, uploadCape } from './cosmetics';
+import { accountsState, addOffline, loginMicrosoft, removeAccount, selectAccount, selectedAccount } from './accounts';
+import {
+  cosmeticModel,
+  cosmeticsState,
+  deleteSkin,
+  equip,
+  news,
+  redeem,
+  removeCustomCape,
+  uploadCape,
+  uploadSkin,
+} from './cosmetics';
 import { runDevTest } from './devtest';
 import { gameState, getVersions, killGame, play, versionInfo } from './game';
-import { stopDiscordRpc } from './discord';
+import { setDiscordLauncherRunning, setDiscordPlayerName, stopDiscordRpc } from './discord';
 import { panoramaImages } from './panorama';
 import { serverList } from './servers';
 import { checkForUpdates, installUpdate, startUpdater, updaterState } from './updater';
-import { clearOfflineSkin, currentSkin, saveOfflineSkin } from './skin';
+import { clearOfflineSkin, currentSkin, saveOfflineSkin, saveOfflineSkinPng } from './skin';
 import { DATA_DIR, DEFAULT_API_URL, DEV_MODE, getSettings, saveSettings } from './store';
 
 let win: BrowserWindow | null = null;
@@ -29,6 +40,10 @@ function startupLog(message: string): void {
   } catch {
     // logging must never stop the launcher
   }
+}
+
+function syncDiscordPlayer(): void {
+  setDiscordPlayerName(selectedAccount()?.name ?? null);
 }
 
 function showWindow(): void {
@@ -153,10 +168,26 @@ function registerIpc(): void {
   handle('system-memory', () => Math.floor(os.totalmem() / 1024 / 1024));
 
   handle('accounts', () => accountsState());
-  handle('accounts:microsoft', () => loginMicrosoft(mainWindow()));
-  handle('accounts:offline', (name: string, password: string) => addOffline(name, password));
-  handle('accounts:select', (id: string, password?: string) => selectAccount(id, password));
-  handle('accounts:remove', (id: string) => removeAccount(id));
+  handle('accounts:microsoft', async () => {
+    const state = await loginMicrosoft(mainWindow());
+    syncDiscordPlayer();
+    return state;
+  });
+  handle('accounts:offline', (name: string, password: string) => {
+    const state = addOffline(name, password);
+    syncDiscordPlayer();
+    return state;
+  });
+  handle('accounts:select', (id: string, password?: string) => {
+    const state = selectAccount(id, password);
+    syncDiscordPlayer();
+    return state;
+  });
+  handle('accounts:remove', (id: string) => {
+    const state = removeAccount(id);
+    syncDiscordPlayer();
+    return state;
+  });
   handle('skin', () => currentSkin());
   handle('skin:pick', async () => {
     const result = await dialog.showOpenDialog(mainWindow(), {
@@ -168,6 +199,22 @@ function registerIpc(): void {
     return saveOfflineSkin(file);
   });
   handle('skin:clear', () => clearOfflineSkin());
+  handle('skin:save-offline', (png: string) => {
+    if (typeof png !== 'string' || png.length > 700 * 1024) throw new LocalizedError('error.invalidSkin');
+    return saveOfflineSkinPng(Buffer.from(png.replace(/^data:image\/png;base64,/, ''), 'base64'));
+  });
+  handle('skin:pick-image', async () => {
+    const result = await dialog.showOpenDialog(mainWindow(), {
+      properties: ['openFile'],
+      filters: [{ name: translate(getSettings().language, 'cosmetics.skinFiles'), extensions: ['png'] }],
+    });
+    const file = result.filePaths[0];
+    if (result.canceled || !file) return null;
+    if ((await stat(file)).size > 512 * 1024) throw new LocalizedError('error.invalidWardrobeSkin');
+    const bytes = await readFile(file);
+    if (!isWorkerSkinPng(bytes)) throw new LocalizedError('error.invalidWardrobeSkin');
+    return `data:image/png;base64,${bytes.toString('base64')}`;
+  });
 
   handle('play', (version: string, server?: string) => {
     saveSettings({ lastVersion: version });
@@ -198,6 +245,8 @@ function registerIpc(): void {
   handle('cosmetics:model', (id: string) => cosmeticModel(id));
   handle('cosmetics:equip', (slot: CosmeticSlot, id: string | null) => equip(slot, id));
   handle('cosmetics:redeem', (code: string) => redeem(code));
+  handle('cosmetics:skin:upload', (png: string) => uploadSkin(png));
+  handle('cosmetics:skin:delete', () => deleteSkin());
   handle('cosmetics:pick-image', () => pickImage());
   handle('cosmetics:upload-cape', (png: Uint8Array) => uploadCape(Buffer.from(png)));
   handle('cosmetics:remove-cape', () => removeCustomCape());
@@ -211,6 +260,7 @@ function registerIpc(): void {
   handle('updater:state', () => updaterState());
   handle('updater:check', () => checkForUpdates());
   handle('updater:install', () => installUpdate());
+  handle('discord:invite', () => shell.openExternal('https://discord.gg/tBRmJmpAPB'));
 
   handle('open-folder', async (kind: 'data' | 'instance' | 'logs', version?: string) => {
     const dir =
@@ -251,6 +301,7 @@ if (!app.requestSingleInstanceLock()) {
       registerIpc();
       startUpdater();
       createWindow();
+      setDiscordLauncherRunning(true, selectedAccount()?.name ?? null, startupLog);
     })
     .catch((error) => {
       startupLog(`Startup failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);

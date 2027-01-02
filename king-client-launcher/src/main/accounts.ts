@@ -3,7 +3,7 @@ import { BrowserWindow, session } from 'electron';
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { LocalizedError, translate } from '../shared/i18n';
 import type { AccountsState } from '../shared/types';
-import type { LaunchAccount } from '../core/launch';
+import type { MicrosoftLaunchAccount } from '../core/launch';
 import {
   authorizeUrl,
   createPkce,
@@ -183,13 +183,11 @@ export async function validMinecraftToken(account: StoredAccount): Promise<strin
   return mcSession.accessToken;
 }
 
-export async function launchAccount(): Promise<LaunchAccount> {
+export async function launchAccount(): Promise<MicrosoftLaunchAccount> {
   const account = selectedAccount();
-  if (!account) throw new LocalizedError('error.notLoggedIn');
-  if (account.type === 'offline') {
-    return { name: account.name, uuid: account.uuid, accessToken: '0', xuid: '0', userType: 'legacy' };
-  }
+  if (!account || account.type !== 'microsoft') throw new LocalizedError('error.notLoggedIn');
   const accessToken = await validMinecraftToken(account);
-  const fresh = selectedAccount()!;
+  const fresh = selectedAccount();
+  if (!fresh || fresh.id !== account.id || fresh.type !== 'microsoft') throw new LocalizedError('error.notLoggedIn');
   return { name: fresh.name, uuid: fresh.uuid, accessToken, xuid: fresh.xuid ?? '0', userType: 'msa' };
 }

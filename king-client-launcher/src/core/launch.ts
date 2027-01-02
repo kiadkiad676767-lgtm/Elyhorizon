@@ -16,6 +16,20 @@ export interface LaunchAccount {
   userType: 'msa' | 'legacy';
 }
 
+export interface MicrosoftLaunchAccount extends LaunchAccount {
+  userType: 'msa';
+}
+
+export function serializeSession(account: MicrosoftLaunchAccount): string {
+  return JSON.stringify({
+    name: account.name,
+    uuid: account.uuid,
+    access_token: account.accessToken,
+    xuid: account.xuid,
+    user_type: account.userType,
+  });
+}
+
 export interface LaunchOptions {
   install: Installation;
   gameDir: string;

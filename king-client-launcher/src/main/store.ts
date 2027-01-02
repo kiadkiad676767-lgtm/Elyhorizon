@@ -43,6 +43,7 @@ const DEFAULT_SETTINGS: Settings = {
   gameWidth: null,
   gameHeight: null,
   themeArtFile: null,
+  discordAppId: '',
 };
 
 /** Standard-Cosmetics-Server: beim Entwickeln der Testserver auf dem PC, sonst API_URL (leer = keiner). */

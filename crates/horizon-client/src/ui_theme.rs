@@ -743,9 +743,9 @@ impl<'a> Ui<'a> {
 
 // ---- the boot screen ----
 
-/// The boot screen's palette on the pure black: a white wordmark and dimmed
+/// The boot screen's palette on the pure black: a gold wordmark and dimmed
 /// console lines (the theme's ink is for light pages).
-const BOOT_TEXT: u32 = color::hex(0xFFFFFF, 255);
+const BOOT_TEXT: u32 = color::hex(0xD7AE49, 255);
 const BOOT_LOG: u32 = color::hex(0x9BA1A6, 255);
 
 /// The boot screen while the menu is not ready yet: the wordmark centred on
@@ -773,7 +773,14 @@ fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
     let small = (size * 0.25).clamp(micro(), 18.0);
     let block = size * 1.45 + small * 0.6 + small * 1.5;
     let top = (ui.h - block) / 2.0;
-    ui.text_centered(Face::SemiBold, size, ui.w / 2.0, top, BOOT_TEXT, "Horizon");
+    ui.text_centered(
+        Face::SemiBold,
+        size,
+        ui.w / 2.0,
+        top,
+        BOOT_TEXT,
+        &crate::lang::get("king.client.name"),
+    );
     ui.text_centered(
         Face::Mono,
         small,

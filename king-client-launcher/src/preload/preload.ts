@@ -19,6 +19,8 @@ const api: EzApi = {
   skin: () => invoke('skin'),
   pickOfflineSkin: () => invoke('skin:pick'),
   clearOfflineSkin: () => invoke('skin:clear'),
+  saveOfflineSkin: (png) => invoke('skin:save-offline', png),
+  pickSkinImage: () => invoke('skin:pick-image'),
 
   play: (version, server) => invoke('play', version, server),
   servers: () => invoke('servers'),
@@ -38,6 +40,8 @@ const api: EzApi = {
   cosmeticModel: (id) => invoke('cosmetics:model', id),
   equip: (slot, id) => invoke('cosmetics:equip', slot, id),
   redeem: (code) => invoke('cosmetics:redeem', code),
+  uploadSkin: (png) => invoke('cosmetics:skin:upload', png),
+  deleteSkin: () => invoke('cosmetics:skin:delete'),
   pickImage: () => invoke('cosmetics:pick-image'),
   uploadCape: (png) => invoke('cosmetics:upload-cape', png),
   removeCustomCape: () => invoke('cosmetics:remove-cape'),
@@ -45,6 +49,7 @@ const api: EzApi = {
   updateState: () => invoke('updater:state'),
   checkForUpdates: () => invoke('updater:check'),
   installUpdate: () => invoke('updater:install'),
+  openDiscord: () => invoke('discord:invite'),
 
   saveThemeArt: (file: File) => invoke('theme-art', file),
 

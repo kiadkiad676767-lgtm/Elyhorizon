@@ -5,10 +5,10 @@ import { createInterface } from 'node:readline';
 import { LocalizedError } from '../shared/i18n';
 import type { GameState, GameVersion, Progress, ProgressOrStatus } from '../shared/types';
 import { instanceDir, openInstance } from '../core/instances';
-import { selectedAccount } from './accounts';
+import { launchAccount, selectedAccount } from './accounts';
 import { launchHorizon, type OfflineLaunchOptions } from './horizon';
 import { offlineCosmeticsDir } from './cosmetics';
-import { setDiscordGameRunning } from './discord';
+import { setDiscordGameRunning, setDiscordPlayerName } from './discord';
 import { offlineCapeFile, offlineSkinFile } from './skin';
 import { DATA_DIR, getSettings } from './store';
 
@@ -58,6 +58,7 @@ export async function play(version: string, win: BrowserWindow, server: string |
     const account = selectedAccount();
     if (!account) throw new LocalizedError('error.notLoggedIn');
     if (version !== '26.3') throw new LocalizedError('error.unknownVersion', { version });
+    const session = account.type === 'microsoft' ? await launchAccount() : null;
     let offline: OfflineLaunchOptions | null = null;
     if (account.type === 'offline') {
       const dir = await offlineCosmeticsDir(account);
@@ -65,7 +66,7 @@ export async function play(version: string, win: BrowserWindow, server: string |
       const cape = await offlineCapeFile(account);
       offline = { cosmeticsDir: dir, skinPath: skin?.path ?? null, skinSlim: !!skin?.slim, capePath: cape?.path ?? null };
     }
-    child = await launchHorizon(account.name, server, log, progress, log, offline, progress);
+    child = await launchHorizon(session?.name ?? account.name, server, log, progress, log, offline, progress, session);
   } finally {
     starting = false;
     progress(null);
@@ -78,6 +79,7 @@ export async function play(version: string, win: BrowserWindow, server: string |
   // preparer/log writer finishes. The native client path can take several
   // seconds on Windows, so keep the play button disabled until then.
   state = { running: true, version };
+  setDiscordPlayerName(selectedAccount()?.name ?? null);
   setDiscordGameRunning(true, log);
   send('game-state', state);
   if (getSettings().launcherBehavior === 'hide') win.hide();

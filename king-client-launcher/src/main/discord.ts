@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { translate } from '../shared/i18n';
+import { buildDiscordActivity } from './discordActivity';
+import { discordApplicationId } from './discordConfig';
 import { getSettings } from './store';
 
-const APP_ID = process.env.KINGCLIENT_DISCORD_APP_ID ?? '1563857609738690560';
-const IMAGE_KEY = process.env.KINGCLIENT_DISCORD_IMAGE_KEY ?? 'horizon';
+const IMAGE_KEY = process.env.KINGCLIENT_DISCORD_IMAGE_KEY ?? 'kingclient';
 const RETRY_MS = 15_000;
 const CONNECT_TIMEOUT_MS = 1_000;
 const MAX_FRAME_BYTES = 1_048_576;
@@ -14,11 +14,21 @@ const MAX_FRAME_BYTES = 1_048_576;
 let socket: Socket | null = null;
 let ready = false;
 let gameRunning = false;
+let launcherRunning = false;
+let playerName: string | null = null;
 let connecting = false;
 let retryTimer: NodeJS.Timeout | null = null;
 let gameStartedAt = 0;
 let warnedUnavailable = false;
+let warnedMissingAppId = false;
 let log: (message: string) => void = () => {};
+
+function appId(): string | null {
+  const settings = getSettings();
+  const fromSettings = settings.discordAppId?.trim();
+  if (fromSettings?.length ?? false) return fromSettings;
+  return discordApplicationId();
+}
 
 function socketPaths(): string[] {
   if (process.platform === 'win32') {
@@ -53,17 +63,8 @@ function setActivity(): void {
     cmd: 'SET_ACTIVITY',
     args: {
       pid: process.pid,
-      activity: gameRunning
-        ? {
-            details: translate(settings.language, 'discord.presence.details'),
-            state: translate(settings.language, 'discord.presence.state'),
-            assets: {
-              large_image: IMAGE_KEY,
-              large_text: translate(settings.language, 'discord.presence.state'),
-            },
-            timestamps: { start: gameStartedAt },
-            instance: false,
-          }
+      activity: launcherRunning || gameRunning
+        ? buildDiscordActivity(gameRunning, playerName, gameStartedAt, settings.language, IMAGE_KEY)
         : null,
     },
     nonce: randomUUID(),
@@ -124,9 +125,9 @@ function attach(target: Socket): void {
     if (socket !== target) return;
     socket = null;
     ready = false;
-    if (gameRunning) scheduleRetry();
+    if (launcherRunning || gameRunning) scheduleRetry();
   });
-  writeFrame(target, 0, { v: 1, client_id: APP_ID });
+  writeFrame(target, 0, { v: 1, client_id: appId() });
 }
 
 function connectSocket(path: string): Promise<Socket | null> {
@@ -150,7 +151,7 @@ function connectSocket(path: string): Promise<Socket | null> {
 }
 
 function scheduleRetry(): void {
-  if (!gameRunning || retryTimer) return;
+  if ((!launcherRunning && !gameRunning) || retryTimer) return;
   retryTimer = setTimeout(() => {
     retryTimer = null;
     void connect();
@@ -158,13 +159,20 @@ function scheduleRetry(): void {
 }
 
 async function connect(): Promise<void> {
-  if (!gameRunning || connecting || socket) return;
+  if ((!launcherRunning && !gameRunning) || connecting || socket) return;
+  if (!appId()) {
+    if (!warnedMissingAppId) {
+      log('Discord Rich Presence is disabled until KINGCLIENT_DISCORD_APP_ID is set or discordAppId is configured in launcher settings.');
+      warnedMissingAppId = true;
+    }
+    return;
+  }
   connecting = true;
   try {
     for (const path of socketPaths()) {
       const target = await connectSocket(path);
       if (!target) continue;
-      if (!gameRunning) {
+      if (!launcherRunning && !gameRunning) {
         target.destroy();
         return;
       }
@@ -175,13 +183,35 @@ async function connect(): Promise<void> {
       return;
     }
     if (!warnedUnavailable) {
-      log('Discord is not running; Rich Presence will retry while the game is open.');
+      log('Discord is not running; Rich Presence will retry while King Client is open.');
       warnedUnavailable = true;
     }
     scheduleRetry();
   } finally {
     connecting = false;
   }
+}
+
+export function setDiscordLauncherRunning(
+  running: boolean,
+  name: string | null,
+  writeLog: (message: string) => void,
+): void {
+  log = writeLog;
+  launcherRunning = running;
+  playerName = name;
+  if (running) {
+    void connect();
+  } else if (!gameRunning) {
+    stopDiscordRpc();
+    return;
+  }
+  setActivity();
+}
+
+export function setDiscordPlayerName(name: string | null): void {
+  playerName = name;
+  setActivity();
 }
 
 export function setDiscordGameRunning(running: boolean, writeLog: (message: string) => void): void {
@@ -191,21 +221,17 @@ export function setDiscordGameRunning(running: boolean, writeLog: (message: stri
   if (running) {
     gameStartedAt = Math.floor(Date.now() / 1000);
     void connect();
-  } else {
-    if (retryTimer) clearTimeout(retryTimer);
-    retryTimer = null;
-    setActivity();
-    socket?.destroy();
-    socket = null;
-    ready = false;
   }
+  setActivity();
 }
 
 export function stopDiscordRpc(): void {
+  launcherRunning = false;
   gameRunning = false;
   if (retryTimer) clearTimeout(retryTimer);
   retryTimer = null;
-  socket?.destroy();
+  setActivity();
+  socket?.end();
   socket = null;
   ready = false;
 }

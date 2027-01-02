@@ -19,6 +19,7 @@ struct Probe {
 const CHOICES: [(&str, &str); 2] = [("Red", "Paints it red."), ("Blue", "Paints it blue.")];
 const SLIDER: u32 = 0;
 const CHOICE: u32 = 1;
+const MODULE: u32 = 2;
 const FIRST_FILLER: u32 = 10;
 const FILLERS: u32 = 40;
 const GREY: u32 = 100;
@@ -51,6 +52,7 @@ impl Screen for Probe {
                 ..Row::new(CHOICE, "Paint".to_owned(), Value::Choice(value.to_owned()))
                     .about("Picks a colour.".to_owned())
             },
+            Row::new(MODULE, "FPS".to_owned(), Value::Module(false)),
             Row::new(GREY, "Greyed".to_owned(), Value::Press)
                 .about("Does a thing.".to_owned())
                 .blocked(Some(WHY.to_owned())),
@@ -87,9 +89,14 @@ impl Screen for Probe {
         }
         vec![CHANGED]
     }
+    fn configure(&mut self, _s: &mut Settings, row: u32) -> Vec<Output> {
+        assert_eq!(row, MODULE);
+        vec![CLICK, Output::Push(crate::options_ui::Page::Pvp)]
+    }
     fn undoes(&self) -> bool {
         true
     }
+
     fn undo(&mut self, s: &mut Settings, before: &Settings) -> Vec<Output> {
         s.fov = before.fov;
         Vec::new()
@@ -103,6 +110,38 @@ impl Screen for Probe {
             vec![CHANGED]
         })
     }
+}
+
+#[test]
+fn module_name_toggles_and_settings_icon_opens_its_settings() {
+    let mut shell = Shell::<Probe>::default();
+    let mut settings = Settings::default();
+    let gear = {
+        let view = shell.view(&settings, SIZE);
+        let (_, y) = shell
+            .placed(&view)
+            .find(|(row, _)| row.id == MODULE)
+            .unwrap();
+        module_settings_rect(&view.cols, y, None)
+    };
+    let outputs = shell.click(
+        &mut settings,
+        (gear[0] + gear[2] / 2.0, gear[1] + gear[3] / 2.0),
+        SIZE,
+        false,
+        false,
+        false,
+    );
+    assert_eq!(
+        outputs,
+        vec![CLICK, Output::Push(crate::options_ui::Page::Pvp)]
+    );
+    assert!(shell.screen.pressed.is_empty());
+
+    let point = middle_of(&mut shell, MODULE, SIZE);
+    let outputs = shell.click(&mut settings, point, SIZE, false, false, false);
+    assert_eq!(shell.screen.pressed, vec![(MODULE, false)]);
+    assert!(outputs.contains(&CHANGED));
 }
 
 fn middle_of(shell: &mut Shell<Probe>, row: u32, size: (f32, f32)) -> (f32, f32) {
