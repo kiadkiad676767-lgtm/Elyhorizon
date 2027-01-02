@@ -4,7 +4,7 @@
 //! every change; see the glue in `horizon-client`.
 
 use draw::{Rect, argb, cta, fill, mod_card, panel2, toggle};
-use horizon_hooks::screens::{Canvas, Host, Key, OverlayScreen};
+use horizon_hooks::screens::{Canvas, Host, Key, OverlayScreen, WardrobeSnapshot};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 pub mod data;
@@ -65,6 +65,8 @@ struct State {
     tab: usize,
     page: usize,
     equipped: Vec<String>,
+    /// The current tab's items, from the launcher's snapshot when there is one.
+    items: Vec<Item>,
     opened: std::time::Instant,
 }
 
@@ -79,6 +81,7 @@ impl Default for State {
             tab: 0,
             page: 0,
             equipped: Vec::new(),
+            items: Vec::new(),
             opened: std::time::Instant::now(),
         }
     }
@@ -352,7 +355,10 @@ fn run(a: Act, host: &mut dyn Host) {
             s.view = v;
             s.page = 0;
         }
-        Act::Tab(t) => s.tab = t,
+        Act::Tab(t) => {
+            s.tab = t;
+            s.items = items_for_tab(host, t);
+        }
         Act::ToggleRow(m, row) => host.toggle(MODELS[m].id, row),
         Act::CycleRow(m, row, d) => {
             let id = MODELS[m].id;
@@ -380,18 +386,29 @@ fn run(a: Act, host: &mut dyn Host) {
             s.opened = std::time::Instant::now();
         }
         Act::Equip(i) => {
-            let id = wardrobe_item(s.tab, i).0.to_string();
+            let Some(item) = s.items.get(i) else {
+                return;
+            };
+            let id = item.0.clone();
+            let slot = item.3.clone();
             if s.equipped.contains(&id) {
                 s.equipped.retain(|e| e != &id);
+                host.wear(&slot, None);
                 host.notify("unequip:".to_string() + &id);
             } else {
                 s.equipped.push(id.clone());
+                host.wear(&slot, Some(&id));
                 host.notify("equip:".to_string() + &id);
             }
         }
         Act::Unequip(i) => {
-            let id = wardrobe_item(s.tab, i).0.to_string();
+            let Some(item) = s.items.get(i) else {
+                return;
+            };
+            let id = item.0.clone();
+            let slot = item.3.clone();
             s.equipped.retain(|e| e != &id);
+            host.wear(&slot, None);
             host.notify("unequip:".to_string() + &id);
         }
         Act::Redeem => host.notify("redeem".into()),
@@ -758,7 +775,7 @@ fn draw_wardrobe(
         push_hit(b, Act::Tab(i));
     }
 
-    let items = wardrobe_items(tab);
+    let items = state().items.clone();
     let cols = 3usize;
     let gap = 14.0;
     let cw = (680.0 - gap * (cols as f32 - 1.0)) / cols as f32;
@@ -766,13 +783,13 @@ fn draw_wardrobe(
     let step = 216.0;
     let grid_y = 181.0;
     for (i, item) in items.into_iter().enumerate() {
-        let Item(name, color, unlock) = item;
+        let Item(name, color, unlock, _slot) = item;
         let col = i % cols;
         let row = i / cols;
         let card_x = 210.0 + col as f32 * (cw + gap);
         let card_y = grid_y + row as f32 * step;
         let r = sp.r(card_x, card_y, cw, ch);
-        let worn = equipped.iter().any(|e| e == name);
+        let worn = equipped.iter().any(|e| e == &name);
         let hovered = r.has(cursor);
         push_hit(r, Act::Preview(i));
         if worn || hovered {
@@ -830,13 +847,13 @@ fn draw_wardrobe(
             sp,
             card_x + 11.0,
             326.0 + row as f32 * step,
-            name,
+            &name,
             argb(242, 242, 244, (255.0 * f) as u8),
         );
-        let note = match unlock {
+        let note = match unlock.as_str() {
             "free" => "Free".to_string(),
             "code" => "Redeem code".to_string(),
-            other => format!("Unlocks {other}"),
+            other => other.to_string(),
         };
         txt(
             canvas,
@@ -882,39 +899,89 @@ fn draw_wardrobe(
 }
 
 #[derive(Clone)]
-struct Item(&'static str, [u8; 3], &'static str);
+struct Item(String, [u8; 3], String, String);
 
 fn wardrobe_items(tab: usize) -> Vec<Item> {
     let all: Vec<Item> = match tab {
         0 => vec![
-            Item("King Crest", [0xFA, 0xC2, 0x2B], "free"),
-            Item("Ice", [0x96, 0xDC, 0xF5], "1 Jan 2027"),
-            Item("Ramadan", [0x6E, 0x3C, 0x96], "8 Feb 2027"),
-            Item("Galaxy", [0x96, 0x5A, 0xDC], "1 Apr 2027"),
-            Item("Fire", [0xF5, 0x64, 0x0F], "1 Jul 2027"),
-            Item("Royal Cape", [0x78, 0x14, 0x28], "code"),
+            Item("King Crest".into(), [0xFA, 0xC2, 0x2B], "free".into(), "back".into()),
+            Item("Ice".into(), [0x96, 0xDC, 0xF5], "1 Jan 2027".into(), "back".into()),
+            Item("Ramadan".into(), [0x6E, 0x3C, 0x96], "8 Feb 2027".into(), "back".into()),
+            Item("Galaxy".into(), [0x96, 0x5A, 0xDC], "1 Apr 2027".into(), "back".into()),
+            Item("Fire".into(), [0xF5, 0x64, 0x0F], "1 Jul 2027".into(), "back".into()),
+            Item("Royal Cape".into(), [0x78, 0x14, 0x28], "code".into(), "back".into()),
         ],
         1 => vec![
-            Item("Tarboosh", [0xAA, 0x19, 0x23], "8 Feb 2027"),
-            Item("Headphones", [0x96, 0x5A, 0xDC], "1 Apr 2027"),
-            Item("Fire Crown", [0xFF, 0xB4, 0x1E], "1 Jul 2027"),
-            Item("Ice Crown", [0xEB, 0xFA, 0xFF], "1 Jan 2027"),
-            Item("Royal Crown", [0xFA, 0xC2, 0x2B], "code"),
+            Item("Tarboosh".into(), [0xAA, 0x19, 0x23], "8 Feb 2027".into(), "head".into()),
+            Item("Headphones".into(), [0x96, 0x5A, 0xDC], "1 Apr 2027".into(), "head".into()),
+            Item("Fire Crown".into(), [0xFF, 0xB4, 0x1E], "1 Jul 2027".into(), "head".into()),
+            Item("Ice Crown".into(), [0xEB, 0xFA, 0xFF], "1 Jan 2027".into(), "head".into()),
+            Item("Royal Crown".into(), [0xFA, 0xC2, 0x2B], "code".into(), "head".into()),
         ],
-        2 => vec![Item("Gold Aura", [0xFA, 0xC2, 0x2B], "1 Sep 2027")],
+        2 => vec![Item(
+            "Gold Aura".into(),
+            [0xFA, 0xC2, 0x2B],
+            "1 Sep 2027".into(),
+            "aura".into(),
+        )],
         _ => vec![
-            Item("Royal Wave", [0xFA, 0xC2, 0x2B], "15 Jan 2027"),
-            Item("King Bow", [0xFA, 0xC2, 0x2B], "15 Jan 2027"),
+            Item("Royal Wave".into(), [0xFA, 0xC2, 0x2B], "15 Jan 2027".into(), "emote".into()),
+            Item("King Bow".into(), [0xFA, 0xC2, 0x2B], "15 Jan 2027".into(), "emote".into()),
         ],
     };
     all
 }
 
+#[cfg(test)]
 fn wardrobe_item(tab: usize, i: usize) -> Item {
     wardrobe_items(tab)
         .get(i)
         .cloned()
-        .unwrap_or(Item("", [0, 0, 0], "free"))
+        .unwrap_or_else(|| Item(String::new(), [0, 0, 0], String::new(), String::new()))
+}
+
+/// The colour a slot's placeholder art uses, when the snapshot has no item texture.
+fn palette(slot: &str) -> [u8; 3] {
+    match slot {
+        "back" => [0xFA, 0xC2, 0x2B],
+        "head" => [0x96, 0xDC, 0xF5],
+        "aura" => [0x96, 0x5A, 0xDC],
+        "emote" => [0x6E, 0x3C, 0x96],
+        _ => [0xAA, 0x19, 0x23],
+    }
+}
+
+/// The snapshot's owned items in one tab, as cards: a cape, hat, aura or emote. Other slots
+/// (torso, shoulder, companion, trail, name tag) are shown in the launcher's Wardrobe, which
+/// has their tabs.
+fn snapshot_items(snapshot: &WardrobeSnapshot, tab: usize) -> Vec<Item> {
+    let slot_tab = |slot: &str| match slot {
+        "back" => Some(0),
+        "head" => Some(1),
+        "aura" => Some(2),
+        "emote" => Some(3),
+        _ => None,
+    };
+    snapshot
+        .items
+        .iter()
+        .filter(|item| item.owned && slot_tab(&item.slot) == Some(tab))
+        .map(|item| Item(
+            item.id.clone(),
+            palette(&item.slot),
+            "free".to_string(),
+            item.slot.clone(),
+        ))
+        .collect()
+}
+
+/// The items the wardrobe tab shows: the launcher account's owned items when the host has a
+/// snapshot, else the placeholder list.
+fn items_for_tab(host: &mut dyn Host, tab: usize) -> Vec<Item> {
+    match host.wardrobe() {
+        Some(snapshot) => snapshot_items(&snapshot, tab),
+        None => wardrobe_items(tab),
+    }
 }
 
 /// The wardrobe, opened from the menu.
@@ -928,10 +995,11 @@ impl OverlayScreen for Wardrobe {
     fn title(&self) -> &'static str {
         "Wardrobe"
     }
-    fn opened(&self, _host: &mut dyn Host) {
+    fn opened(&self, host: &mut dyn Host) {
         let mut s = state();
         s.sub = Sub::Wardrobe;
         s.tab = 0;
+        s.items = items_for_tab(host, 0);
         s.opened = std::time::Instant::now();
         hits().clear();
     }
@@ -1025,11 +1093,11 @@ fn draw_wardrobe_preview(
     cta(canvas, back, "BACK", false, back.has(cursor), accent);
     push_hit(back, Act::Back);
 
-    let Some(Item(name, color, unlock)) = wardrobe_items(tab).get(index).cloned() else {
+    let Some(Item(name, color, unlock, _slot)) = state().items.get(index).cloned() else {
         return;
     };
     let [red, green, blue] = color;
-    let worn = equipped.iter().any(|e| e == name);
+    let worn = equipped.iter().any(|e| e == &name);
     let free = unlock == "free";
 
     let stage = sp.r(210.0, 181.0, 430.0, 430.0);
@@ -1100,7 +1168,7 @@ fn draw_wardrobe_preview(
         sp,
         right_x,
         220.0,
-        name,
+        &name,
         argb(242, 242, 244, (255.0 * f) as u8),
     );
     let slot = match tab {
@@ -1117,10 +1185,10 @@ fn draw_wardrobe_preview(
         &format!("Slot: {slot}"),
         argb(141, 141, 153, (255.0 * f) as u8),
     );
-    let note = match unlock {
+    let note = match unlock.as_str() {
         "free" => "Free".to_string(),
         "code" => "Redeem code".to_string(),
-        other => format!("Unlocks {other}"),
+        other => other.to_string(),
     };
     txt(
         canvas,
@@ -1139,11 +1207,11 @@ fn draw_wardrobe_preview(
         "Equipped in this tab",
         argb(201, 199, 207, (255.0 * f) as u8),
     );
-    let items = wardrobe_items(tab);
+    let items = state().items.clone();
     let listed: Vec<&Item> = items
         .iter()
-        .filter(|item| match **item {
-            Item(n, _, u) => u == "free" && equipped.iter().any(|e| e == n),
+        .filter(|item| match *item {
+            Item(n, _, u, _) => u == "free" && equipped.iter().any(|e| e.as_str() == n.as_str()),
         })
         .collect();
     if listed.is_empty() {
@@ -1158,7 +1226,7 @@ fn draw_wardrobe_preview(
     } else {
         let mut y = 372.0;
         for item in &listed {
-            let Item(n, c, _) = item;
+            let Item(n, c, _, _) = item;
             fill(
                 canvas,
                 sp.r(right_x, y + 4.0, 14.0, 14.0),
@@ -1210,6 +1278,7 @@ fn draw_wardrobe_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use horizon_hooks::screens::WardrobeItem;
 
     #[test]
     fn every_mod_has_a_category_and_crosshair_has_color() {
@@ -1263,9 +1332,9 @@ mod tests {
     #[test]
     fn paged_pages_match_the_card_grid() {
         // Grid: 3 rows of 2; list: 5 rows of 1; compact: 5 rows of 3.
-        assert_eq!(page_count(0, 0), (MODELS.len() + 5) / 6);
-        assert_eq!(page_count(0, 1), (MODELS.len() + 4) / 5);
-        assert_eq!(page_count(0, 2), (MODELS.len() + 14) / 15);
+        assert_eq!(page_count(0, 0), MODELS.len().div_ceil(6));
+        assert_eq!(page_count(0, 1), MODELS.len().div_ceil(5));
+        assert_eq!(page_count(0, 2), MODELS.len().div_ceil(15));
         assert!(page_count(0, 0) > 1, "the list must be paginated");
     }
 
@@ -1347,6 +1416,7 @@ mod tests {
         for tab in 0..TABS.len() {
             for index in 0..wardrobe_items(tab).len() {
                 let item = &wardrobe_items(tab)[index];
+                state().items = wardrobe_items(tab);
                 let mut canvas = RecordingCanvas { texts: Vec::new() };
                 let sp = Space::new(1100.0, 700.0);
                 hits().clear();
@@ -1383,6 +1453,83 @@ mod tests {
     }
 
     #[test]
+    fn wardrobe_uses_the_launcher_snapshot_and_wears_through_the_host() {
+        let _serial = TEST_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        struct RecordingHost {
+            snapshot: WardrobeSnapshot,
+            wears: Vec<(String, Option<String>)>,
+            notified: Vec<String>,
+        }
+        impl Host for RecordingHost {
+            fn close(&mut self) {}
+            fn choose(&mut self, _id: &str) {}
+            fn entries(&mut self) -> Vec<horizon_hooks::screens::Entry> {
+                Vec::new()
+            }
+            fn refresh(&mut self) {}
+            fn enabled(&self, _id: &str) -> bool { true }
+            fn wardrobe(&self) -> Option<WardrobeSnapshot> {
+                Some(self.snapshot.clone())
+            }
+            fn wear(&mut self, slot: &str, item: Option<&str>) {
+                self.wears.push((slot.to_string(), item.map(str::to_string)));
+            }
+            fn notify(&mut self, id: String) {
+                self.notified.push(id);
+            }
+        }
+
+        let mut host = RecordingHost {
+            snapshot: WardrobeSnapshot {
+                account: "Alex".into(),
+                items: vec![
+                    WardrobeItem {
+                        id: "cape_1".into(),
+                        name: "Cape".into(),
+                        slot: "back".into(),
+                        owned: true,
+                        equipped: false,
+                        unlock: String::new(),
+                    },
+                    WardrobeItem {
+                        id: "hat_1".into(),
+                        name: "Hat".into(),
+                        slot: "head".into(),
+                        owned: true,
+                        equipped: false,
+                        unlock: String::new(),
+                    },
+                    WardrobeItem {
+                        id: "gold".into(),
+                        name: "Gold".into(),
+                        slot: "aura".into(),
+                        owned: false,
+                        equipped: false,
+                        unlock: "Not yours".into(),
+                    },
+                ],
+            },
+            wears: Vec::new(),
+            notified: Vec::new(),
+        };
+        state().items = items_for_tab(&mut host, 0);
+        assert_eq!(state().items.len(), 1);
+        assert_eq!(state().items[0].0, "cape_1");
+        assert_eq!(state().items[0].3, "back");
+        state().items = items_for_tab(&mut host, 2);
+        assert!(state().items.is_empty(), "an unowned aura is not listed");
+        state().items = items_for_tab(&mut host, 0);
+        state().tab = 0;
+
+        run(Act::Equip(0), &mut host);
+        assert_eq!(host.wears, vec![("back".to_string(), Some("cape_1".to_string()))]);
+        assert_eq!(host.notified, vec!["equip:cape_1".to_string()]);
+        run(Act::Equip(0), &mut host);
+        assert_eq!(host.wears[1], ("back".to_string(), None));
+        assert_eq!(host.notified[1], "unequip:cape_1".to_string());
+    }
+
+    #[test]
     fn preview_equip_and_unequip_notify_the_host() {
         let _serial = TEST_STATE.lock().unwrap_or_else(|e| e.into_inner());
         struct RecordingHost {
@@ -1401,6 +1548,8 @@ mod tests {
         }
 
         state().sub = Sub::WardrobePreview(0);
+        state().tab = 0;
+        state().items = wardrobe_items(0);
         state().equipped.clear();
         let id = wardrobe_item(0, 0).0.to_string();
         let mut host = RecordingHost {

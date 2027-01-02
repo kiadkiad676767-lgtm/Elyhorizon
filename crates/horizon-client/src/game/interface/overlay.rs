@@ -9,7 +9,7 @@ use super::*;
 use super::king_menus::KingAction;
 use super::king_menus::{king_options, king_values};
 use horizon_client::hud::{HudAtlas, HudBatch};
-use horizon_hooks::screens::{Canvas, Entry, Host, Key, OverlayScreen};
+use horizon_hooks::screens::{Canvas, Entry, Host, Key, OverlayScreen, WardrobeSnapshot};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::PhysicalKey;
 
@@ -242,6 +242,14 @@ impl Host for DrawHost<'_, '_> {
 
     fn account(&self) -> Option<String> {
         Some(self.game.options.player_name())
+    }
+
+    fn wardrobe(&self) -> Option<WardrobeSnapshot> {
+        super::cosmetics::wardrobe_snapshot()
+    }
+
+    fn wear(&mut self, slot: &str, item: Option<&str>) {
+        super::cosmetics::wear(slot, item);
     }
 
     fn notify(&mut self, id: String) {

@@ -3892,6 +3892,10 @@ pub fn client_command_in(tag: &str, home: PathBuf) -> Command {
     crate::telemetry::ping_only_if_allowed(&mut cmd, !Settings::load().ping_off);
     cmd.current_dir(&home)
         .env("HORIZON_HOME", &home)
+        .env(
+            "HORIZON_WARDROBE_SAVE",
+            crate::backend::data_dir().join("wardrobe"),
+        )
         .env_remove("HORIZON_ACCOUNT_SESSIONS")
         .env_remove("HORIZON_LAUNCHER_EXE")
         .arg("--resources")

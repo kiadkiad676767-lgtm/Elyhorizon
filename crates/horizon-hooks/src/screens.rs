@@ -24,6 +24,31 @@ pub enum Key {
     Digit(u8),
 }
 
+/// One item of a launcher wardrobe snapshot: an id, its name, its cosmetic slot, whether the
+/// account owns it and what it wears in that slot. The client's in-game wardrobe shows these
+/// instead of its own placeholder list; the launcher writes the snapshot from its saved
+/// catalogue and answer before it starts the game.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WardrobeItem {
+    pub id: String,
+    pub name: String,
+    /// The cosmetic slot as the service writes it (`head`, `back`, `aura`, `emote`, ...).
+    pub slot: String,
+    pub owned: bool,
+    pub equipped: bool,
+    /// Why it isn't owned yet (a code or a date), or empty when it is owned.
+    pub unlock: String,
+}
+
+/// The signed-in account's wardrobe, as the launcher last saved it: the catalogue, what the
+/// account owns and what each slot wears. `None` from a host that loaded nothing, and the
+/// in-game wardrobe keeps its placeholder list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WardrobeSnapshot {
+    pub account: String,
+    pub items: Vec<WardrobeItem>,
+}
+
 /// The engine services an overlay screen asks for: `close` leaves to play, `choose` closes
 /// and acts on an entry's id, `entries` is what it offers now, `refresh` reloads them.
 pub trait Host {
@@ -57,6 +82,14 @@ pub trait Host {
     fn account(&self) -> Option<String> {
         None
     }
+    /// The signed-in account's wardrobe (catalogue, owned, worn), when the host loaded it.
+    /// The in-game wardrobe uses it instead of its placeholder items.
+    fn wardrobe(&self) -> Option<WardrobeSnapshot> {
+        None
+    }
+    /// Wear `item` in `slot`, or take it off with `None`, on the account and in the screen.
+    /// An action that must not close the screen; the host applies it and refreshes.
+    fn wear(&mut self, _slot: &str, _item: Option<&str>) {}
     /// An action that must not close the screen (equip/unequip/redeem).
     fn notify(&mut self, _id: String) {}
 }

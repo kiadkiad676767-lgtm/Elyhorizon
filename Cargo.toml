@@ -222,6 +222,12 @@ codegen-units = 16
 # Optimized but quick-to-link builds for iteration: cargo build --profile fast
 [profile.fast]
 inherits = "release"
-lto = false
-codegen-units = 16
+opt-level = 2
+codegen-units = 256
+lto = "off"
 incremental = true
+debug = false
+strip = true
+
+[profile.fast.package."*"]
+opt-level = 3

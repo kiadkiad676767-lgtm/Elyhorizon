@@ -16,12 +16,13 @@ use super::Game;
 use horizon_client::fast_hash::FxHashMap;
 use horizon_cosmetics::prefs::{self, Others};
 use horizon_cosmetics::{Item, Slot};
+use horizon_hooks::screens::{WardrobeItem, WardrobeSnapshot};
 use horizon_hooks::players::{
     Badge, Bone, CameraOverride, CameraView, Frame, Gear, Kind, Look, Mark, Mesh, NameDecoration,
     Pass, PlayerDraw, PlayerModel, PlayerModels, Quad, SpriteStore, Sprites,
 };
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Horizon's mark before a Horizon player's name, over their name tag and in the player list.
@@ -132,6 +133,122 @@ fn check_owner() -> Result<bool, String> {
         log::warn!("Cosmetics: the ownership answer is not saved: {e}");
     }
     Ok(owns)
+}
+
+static WEAR_KEPT: Mutex<Option<horizon_cosmetics::account::Kept>> = Mutex::new(None);
+
+/// Wear `item` in `slot` (or take it off with `None`) on the signed-in account, and keep the
+/// launcher's saved answer in step. Offline or refused: the screen keeps the local choice and
+/// the launcher syncs when it is next online.
+pub(super) fn wear(slot: &str, item: Option<&str>) {
+    let Some(session) = horizon_client::auth::current() else {
+        return;
+    };
+    let mut kept = WEAR_KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = kept.get_or_insert_with(Default::default);
+    if horizon_cosmetics::account::wear(
+        kept,
+        &http(),
+        &session.name,
+        |id| horizon_client::auth::join_server(&session, id).map_err(|e| format!("{e:?}")),
+        slot,
+        item,
+    )
+    .is_err()
+    {
+        return;
+    }
+    let Some(dir) = std::env::var_os("HORIZON_WARDROBE_SAVE").map(std::path::PathBuf::from) else {
+        return;
+    };
+    let uuid = format!("{:032x}", session.uuid);
+    let path = dir.join(format!("{uuid}.json"));
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(mut saved) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return;
+    };
+    let Some(equipped) = saved
+        .get_mut("me")
+        .and_then(|me| me.get_mut("equipped"))
+        .and_then(|e| e.as_object_mut())
+    else {
+        return;
+    };
+    match item {
+        Some(item) => {
+            equipped.insert(slot.to_string(), serde_json::Value::String(item.to_string()));
+        }
+        None => {
+            equipped.remove(slot);
+        }
+    }
+    if let Ok(body) = serde_json::to_string(&saved) {
+        let _ = std::fs::write(path, body);
+    }
+}
+
+/// The launcher's saved wardrobe for the signed-in account, when the launcher passed its
+/// wardrobe directory (`HORIZON_WARDROBE_SAVE`): the catalogue, what the account owns and what
+/// each slot wears. `None` when the game was started without it (direct launch, another account
+/// without a save): the in-game wardrobe keeps its placeholder list.
+pub(super) fn wardrobe_snapshot() -> Option<WardrobeSnapshot> {
+    static SNAPSHOT: OnceLock<Option<WardrobeSnapshot>> = OnceLock::new();
+    SNAPSHOT.get_or_init(load_wardrobe_snapshot).clone()
+}
+
+fn load_wardrobe_snapshot() -> Option<WardrobeSnapshot> {
+    let dir = std::env::var_os("HORIZON_WARDROBE_SAVE")?;
+    let session = horizon_client::auth::current()?;
+    let uuid = format!("{:032x}", session.uuid);
+    let text = std::fs::read_to_string(std::path::Path::new(&dir).join(format!("{uuid}.json"))).ok()?;
+    let saved: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let catalogue = saved.get("catalogue")?.get("items")?.as_array()?;
+    let me = saved.get("me")?;
+    let owned: Vec<&str> = me
+        .get("owned")?
+        .as_array()?
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    let equipped = me.get("equipped")?.as_object()?;
+    let mut items = Vec::new();
+    for entry in catalogue {
+        let id = entry.get("id")?.as_str()?;
+        let slot = entry.get("slot")?.as_str()?;
+        let names = entry.get("names").and_then(|n| n.as_object());
+        let name = names
+            .and_then(|n| n.get("en_us"))
+            .and_then(|n| n.as_str())
+            .unwrap_or(id);
+        let is_owned = owned.contains(&id);
+        let is_equipped = equipped.get(slot).and_then(|v| v.as_str()) == Some(id);
+        let unlock = if is_owned {
+            String::new()
+        } else {
+            names
+                .and_then(|n| n.get("lines"))
+                .and_then(|l| l.get("en_us"))
+                .and_then(|l| l.as_str())
+                .unwrap_or("Not yours")
+                .to_string()
+        };
+        items.push(WardrobeItem {
+            id: id.to_string(),
+            name: name.to_string(),
+            slot: slot.to_string(),
+            owned: is_owned,
+            equipped: is_equipped,
+            unlock,
+        });
+    }
+    let account = me
+        .get("name")
+        .and_then(|n| n.as_str())
+        .unwrap_or(session.name.as_str())
+        .to_string();
+    Some(WardrobeSnapshot { account, items })
 }
 
 fn http() -> horizon_cosmetics::Http {
