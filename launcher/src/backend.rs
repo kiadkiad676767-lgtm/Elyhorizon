@@ -2667,6 +2667,7 @@ pub fn preparer(
             let options = prepare::Options {
                 root: dir,
                 import: !reused,
+                client_as_server: false,
                 minecraft_dir: Some(minecraft.clone()),
                 server_jar: (!reused).then_some(jar),
                 java_home: Some(java_home.clone()),
