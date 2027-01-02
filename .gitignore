@@ -41,6 +41,7 @@
 /exporters/
 # A local build's Microsoft client ID (launcher/build.rs): never committed.
 /launcher/.msa-client-id
+/king-client-launcher/assets/
 
 # Visual Studio editor state.
 .vs/
