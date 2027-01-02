@@ -1,0 +1,88 @@
+name: King Client UI Windows installer
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-installer:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Exclude build paths from Windows Defender
+        shell: pwsh
+        run: |
+          Add-MpPreference -ExclusionPath @(
+            $env:GITHUB_WORKSPACE,
+            (Join-Path $env:USERPROFILE '.cargo')
+          )
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+          shared-key: king-menus-windows-installer
+          cache-all-crates: true
+          cache-on-failure: true
+
+      - name: Test the in-game UI crate
+        shell: pwsh
+        run: cargo test --locked -p horizon-king-menus
+
+      - name: Build Windows launcher and game client
+        shell: pwsh
+        run: |
+          $env:CARGO_TARGET_DIR = Join-Path $env:GITHUB_WORKSPACE 'target'
+          $target = 'x86_64-pc-windows-msvc'
+          cargo build --locked --profile fast --manifest-path launcher/Cargo.toml --target $target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --profile fast -p horizon-game --bin horizon-client --target $target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package and verify installer
+        shell: pwsh
+        run: |
+          choco install nsis --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (!(Test-Path $makensis)) { throw "NSIS was not installed at $makensis" }
+
+          $out = Join-Path $env:RUNNER_TEMP 'king-client-ui-installer'
+          $stage = Join-Path $out 'stage'
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item 'target/x86_64-pc-windows-msvc/fast/horizon-launcher.exe' $stage
+          Copy-Item 'target/x86_64-pc-windows-msvc/fast/horizon-client.exe' $stage
+          Push-Location $out
+          try {
+            & $makensis -V2 "-DSRC=$stage" (Join-Path $env:GITHUB_WORKSPACE 'packaging/windows/installer.nsi')
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+
+          $setup = Join-Path $out 'King-Client-0.6.32-test.4-Setup.exe'
+          if (!(Test-Path $setup)) { throw "Installer was not created: $setup" }
+          $installDir = Join-Path $env:LOCALAPPDATA 'King Client'
+          $install = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Silent install failed with exit code $($install.ExitCode)" }
+          foreach ($file in @('horizon-launcher.exe', 'horizon-client.exe', 'uninstall.exe')) {
+            if (!(Test-Path (Join-Path $installDir $file))) { throw "Installed package is missing $file" }
+          }
+          & (Join-Path $installDir 'horizon-client.exe') --help
+          if ($LASTEXITCODE -ne 0) { throw 'Installed game client did not start successfully' }
+          $uninstall = Start-Process -FilePath (Join-Path $installDir 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw "Silent uninstall failed with exit code $($uninstall.ExitCode)" }
+          if (Test-Path $installDir) { throw 'Silent uninstall left the King Client install directory behind' }
+          Get-FileHash $setup -Algorithm SHA256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: king-client-ui-windows-installer-test
+          path: ${{ runner.temp }}/king-client-ui-installer/King-Client-0.6.32-test.4-Setup.exe
+          if-no-files-found: error
+          retention-days: 14
